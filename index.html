@@ -1287,6 +1287,16 @@
         }
 
         // Maintain a fixed distance and doubled scale so the 3D environment and occluder box never zoom in or out
+        function maintainPortalScale(target) {
+            if (!target || !camera) return;
+            const offset = new THREE.Vector3().subVectors(target.position, camera.position);
+            if (offset.lengthSq() > 0.000001) {
+                offset.normalize().multiplyScalar(INITIAL_ANCHOR_DIST);
+                target.position.copy(camera.position).add(offset);
+            }
+            target.scale.setScalar(PORTAL_BASE_SCALE);
+        }
+
         function spawnTargetOnReticle(initialDetOverride) {
             if (!targetTemplateMesh || activeTargets.length >= 1) return;
 
@@ -1327,20 +1337,17 @@
 
         let scanDetectHits = 0;
         let lastScanCheckTime = 0;
+        let lastScanNormX = 0.5;
+        let lastScanNormY = 0.5;
 
         function startScanningForReticle() {
             isScanningMarker = true;
             scanDetectHits = 0;
             lastScanCheckTime = 0;
+            clearTimeout(scanTimeoutId);
 
             const scannerUi = document.getElementById('scanner-ui');
             if (scannerUi) scannerUi.style.display = 'flex';
-
-            // Fallback timeout if camera feed is unavailable (e.g. desktop preview)
-            clearTimeout(scanTimeoutId);
-            scanTimeoutId = setTimeout(() => {
-                completeReticleScan(null);
-            }, 3500);
         }
 
         function completeReticleScan(detectedReticle) {
@@ -1512,8 +1519,16 @@
                 lastScanCheckTime = now;
                 const det = detectReticleInFrame(0.5, 0.5, 0.40);
                 if (det) {
-                    scanDetectHits++;
-                    if (scanDetectHits >= 2) {
+                    const delta = Math.hypot(det.normX - lastScanNormX, det.normY - lastScanNormY);
+                    if (scanDetectHits === 0 || delta < 0.08) {
+                        scanDetectHits++;
+                    } else {
+                        scanDetectHits = 1;
+                    }
+                    lastScanNormX = det.normX;
+                    lastScanNormY = det.normY;
+
+                    if (scanDetectHits >= 3) {
                         completeReticleScan(det);
                     }
                 } else {
