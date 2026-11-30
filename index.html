@@ -859,6 +859,129 @@
         }
 
         // Build Glossy 3D Frisbee (Blender-style LatheGeometry)
+        function buildFrisbeeMesh() {
+            const profile = [
+                new THREE.Vector2(0.000, 0.011),
+                new THREE.Vector2(0.025, 0.0105),
+                new THREE.Vector2(0.052, 0.0085),
+                new THREE.Vector2(0.068, 0.0045),
+                new THREE.Vector2(0.076, -0.002),
+                new THREE.Vector2(0.078, -0.011),
+                new THREE.Vector2(0.072, -0.012),
+                new THREE.Vector2(0.066, -0.002),
+                new THREE.Vector2(0.054, 0.003),
+                new THREE.Vector2(0.000, 0.004)
+            ];
+            const frisbeeGeo = new THREE.LatheGeometry(profile, 36);
+            const frisbeeMat = new THREE.MeshStandardMaterial({
+                color: 0xff3b7f,
+                roughness: 0.22,
+                metalness: 0.15,
+                side: THREE.DoubleSide
+            });
+
+            frisbeeMesh = new THREE.Mesh(frisbeeGeo, frisbeeMat);
+            frisbeeMesh.visible = false;
+            frisbeeMesh.renderOrder = 2;
+            scene.add(frisbeeMesh);
+        }
+
+        // Start Live Rear Camera Feed (with graceful fallback)
+        function startCameraFeed() {
+            const video = document.getElementById('camera-feed');
+            if (!video || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                console.warn('Camera API not available in this browser/context.');
+                return;
+            }
+
+            const preferredConstraints = {
+                video: {
+                    facingMode: { ideal: 'environment' },
+                    width: { ideal: 1280 },
+                    height: { ideal: 720 }
+                },
+                audio: false
+            };
+
+            const attachStream = (stream) => {
+                video.srcObject = stream;
+                video.setAttribute('playsinline', 'true');
+                video.muted = true;
+                const playPromise = video.play();
+                if (playPromise && typeof playPromise.catch === 'function') {
+                    playPromise.catch((err) => console.warn('Video autoplay deferred:', err));
+                }
+            };
+
+            navigator.mediaDevices.getUserMedia(preferredConstraints)
+                .then(attachStream)
+                .catch(() => {
+                    // Fallback if rear-camera constraints are rejected
+                    navigator.mediaDevices.getUserMedia({ video: true, audio: false })
+                        .then(attachStream)
+                        .catch((err) => console.warn('Camera access denied or unavailable:', err));
+                });
+        }
+
+        // Initialize Three.js Scene, Lighting, Orientation Controls & Render Loop
+        function initThreeJS() {
+            if (renderer) return;
+
+            scene = new THREE.Scene();
+            camera = new THREE.PerspectiveCamera(
+                60,
+                window.innerWidth / window.innerHeight,
+                0.01,
+                50
+            );
+            camera.position.set(0, 0, 0);
+
+            renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+            renderer.setClearColor(0x000000, 0);
+
+            const container = document.getElementById('three-container');
+            if (container) {
+                container.innerHTML = '';
+                container.appendChild(renderer.domElement);
+            }
+
+            // Balanced Lighting for the 3D Park & Light-Blue Portal Cavity
+            const ambientLight = new THREE.AmbientLight(0xffffff, 0.78);
+            scene.add(ambientLight);
+
+            const hemiLight = new THREE.HemisphereLight(0xdff4ff, 0x3b5218, 0.5);
+            scene.add(hemiLight);
+
+            const dirLight = new THREE.DirectionalLight(0xfff5e4, 0.9);
+            dirLight.position.set(1.5, 3.0, 2.2);
+            scene.add(dirLight);
+
+            // Mobile Gyroscope Controls (safe fallback for desktop)
+            try {
+                if (typeof THREE.DeviceOrientationControls === 'function') {
+                    controls = new THREE.DeviceOrientationControls(camera);
+                }
+            } catch (err) {
+                console.warn('DeviceOrientationControls unavailable:', err);
+                controls = null;
+            }
+
+            buildTargetTemplate();
+            buildFrisbeeMesh();
+
+            window.addEventListener('resize', () => {
+                if (!camera || !renderer) return;
+                camera.aspect = window.innerWidth / window.innerHeight;
+                camera.updateProjectionMatrix();
+                renderer.setSize(window.innerWidth, window.innerHeight);
+            });
+
+            lastTime = performance.now();
+            requestAnimationFrame(animate);
+        }
+
         // Capture current video frame into a viewport-matched luminance buffer (object-fit: cover)
         function captureLuminanceFrame() {
             const video = document.getElementById('camera-feed');
@@ -1164,24 +1287,17 @@
         }
 
         // Maintain a fixed distance and doubled scale so the 3D environment and occluder box never zoom in or out
-        function maintainPortalScale(target) {
-            if (!target || !camera) return;
-            const dirFromCam = new THREE.Vector3().subVectors(target.position, camera.position);
-            if (dirFromCam.lengthSq() > 0.000001) {
-                dirFromCam.normalize();
-                target.position.copy(camera.position).addScaledVector(dirFromCam, INITIAL_ANCHOR_DIST);
-            }
-            target.scale.setScalar(PORTAL_BASE_SCALE);
-        }
-
-        function spawnTargetOnReticle() {
+        function spawnTargetOnReticle(initialDetOverride) {
             if (!targetTemplateMesh || activeTargets.length >= 1) return;
 
             camera.updateMatrixWorld();
 
-            const initialDet = detectReticleInFrame(0.5, 0.5, 0.35);
+            const initialDet = initialDetOverride || detectReticleInFrame(0.5, 0.5, 0.40);
             const spawnNormX = initialDet ? initialDet.normX : 0.5;
             const spawnNormY = initialDet ? initialDet.normY : 0.5;
+            lastDetectedNormX = spawnNormX;
+            lastDetectedNormY = spawnNormY;
+            lostTrackFrames = 0;
 
             trackNdc.set(spawnNormX * 2 - 1, 1 - spawnNormY * 2);
             trackRaycaster.setFromCamera(trackNdc, camera);
@@ -1209,18 +1325,25 @@
             currentTarget = targetClone;
         }
 
+        let scanDetectHits = 0;
+        let lastScanCheckTime = 0;
+
         function startScanningForReticle() {
             isScanningMarker = true;
+            scanDetectHits = 0;
+            lastScanCheckTime = 0;
+
             const scannerUi = document.getElementById('scanner-ui');
             if (scannerUi) scannerUi.style.display = 'flex';
 
+            // Fallback timeout if camera feed is unavailable (e.g. desktop preview)
             clearTimeout(scanTimeoutId);
             scanTimeoutId = setTimeout(() => {
-                completeReticleScan();
-            }, 2200);
+                completeReticleScan(null);
+            }, 3500);
         }
 
-        function completeReticleScan() {
+        function completeReticleScan(detectedReticle) {
             if (!isScanningMarker) return;
             isScanningMarker = false;
             clearTimeout(scanTimeoutId);
@@ -1228,7 +1351,7 @@
             const scannerUi = document.getElementById('scanner-ui');
             if (scannerUi) scannerUi.style.display = 'none';
 
-            spawnTargetOnReticle();
+            spawnTargetOnReticle(detectedReticle || null);
             randomizeTargetLine();
 
             const topBanner = document.getElementById('top-banner');
@@ -1382,6 +1505,20 @@
             // Refresh camera world matrices BEFORE scanning & unprojecting reticle coordinates (eliminates 1-frame lag)
             if (camera) {
                 camera.updateMatrixWorld();
+            }
+
+            // Active live reticle scanning during the scanning phase
+            if (isScanningMarker && (now - lastScanCheckTime >= 90)) {
+                lastScanCheckTime = now;
+                const det = detectReticleInFrame(0.5, 0.5, 0.40);
+                if (det) {
+                    scanDetectHits++;
+                    if (scanDetectHits >= 2) {
+                        completeReticleScan(det);
+                    }
+                } else {
+                    scanDetectHits = 0;
+                }
             }
 
             // Continuously scan and lock 3D park environment & occluder box to the reticle's world-space coordinates
