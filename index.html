@@ -291,7 +291,8 @@
             referenceRadiusNorm: 0.14,
             trackedDistance: INITIAL_ANCHOR_DIST,
             smoothedNormX: 0.5,
-            smoothedNormY: 0.5
+            smoothedNormY: 0.5,
+            radiusHistory: []
         };
 
         // World-Space Anchor & Visual Reticle Tracking Variables
@@ -300,20 +301,19 @@
         let lastDetectedNormX = 0.5;
         let lastDetectedNormY = 0.5;
         let lostTrackFrames = 0;
+        let spawnLockUntil = 0;
+        let pendingReacquireHits = 0;
+        let pendingReacquireX = 0.5;
+        let pendingReacquireY = 0.5;
 
-        // Live Scanner Detection State
+        // Live Scanner Detection State (Multi-Frame Averaged for Pop-Free Spawn)
         let lastScanCheckTime = 0;
         let scanDetectHits = 0;
         let lastScanNormX = 0.5;
         let lastScanNormY = 0.5;
-
-        // Offscreen Canvas for Live Camera Reticle Tracking
-        const trackCanvas = document.createElement('canvas');
-        const TRACK_W = 160;
-        const TRACK_H = 120;
-        trackCanvas.width = TRACK_W;
-        trackCanvas.height = TRACK_H;
-        const trackCtx = trackCanvas.getContext('2d', { willReadFrequently: true });
+        let scanAccumX = 0;
+        let scanAccumY = 0;
+        let scanAccumR = 0;
 
         // Dynamic 3D Block Scoreboard Canvas & Texture
         let scoreCanvas = null;
@@ -747,6 +747,7 @@
                 plane.position.set(px, py, pz);
                 plane.rotation.set(rx, ry, 0);
                 plane.renderOrder = 0;
+                plane.frustumCulled = false;
                 pivot.add(plane);
             };
 
@@ -776,6 +777,7 @@
                 plane.rotation.set(rx, ry, 0);
                 plane.receiveShadow = !!receiveShadow;
                 plane.renderOrder = 1;
+                plane.frustumCulled = false;
                 pivot.add(plane);
             };
 
@@ -1327,6 +1329,14 @@
             if (foliageMesh.instanceColor) foliageMesh.instanceColor.needsUpdate = true;
             parkGroup.add(foliageMesh);
 
+            // Guarantee strict render order (occluder=0 -> cavity=1 -> park=2) and prevent frustum culling pops
+            parkGroup.traverse((child) => {
+                if (child.isMesh) {
+                    child.renderOrder = 2;
+                    child.frustumCulled = false;
+                }
+            });
+
             return root;
         }
 
@@ -1360,49 +1370,69 @@
             ring.rotation.x = -Math.PI / 2;
             ring.position.y = 0.0078;
             disc.add(ring);
+            disc.renderOrder = 3;
+            ring.renderOrder = 3;
 
             return disc;
         }
 
         // ============================================================
-        // 6. REAL-TIME VISUAL RETICLE TRACKER (OBJECT-FIT: COVER MATCHED)
+        // 6. VIEWPORT-MATCHED LIVE CAMERA LUMINANCE & RETICLE DETECTOR
         // ============================================================
+        let trackCanvas = null;
+        let trackCtx = null;
+
         function captureLuminanceFrame() {
             const video = document.getElementById('camera-feed');
             if (!video || video.readyState < 2 || !video.videoWidth || !video.videoHeight) {
                 return null;
             }
 
-            const vw = video.videoWidth;
-            const vh = video.videoHeight;
-            const cw = window.innerWidth || 1;
-            const ch = window.innerHeight || 1;
+            const vw = window.innerWidth || 1;
+            const vh = window.innerHeight || 1;
+            const targetW = 160;
+            const targetH = Math.max(90, Math.round(targetW * (vh / vw)));
+
+            if (!trackCanvas) {
+                trackCanvas = document.createElement('canvas');
+                trackCtx = trackCanvas.getContext('2d', { willReadFrequently: true });
+            }
+            if (trackCanvas.width !== targetW || trackCanvas.height !== targetH) {
+                trackCanvas.width = targetW;
+                trackCanvas.height = targetH;
+            }
 
             // Match CSS object-fit: cover crop pixel-for-pixel
-            const videoAspect = vw / vh;
-            const viewAspect = cw / ch;
-            let sx = 0, sy = 0, sw = vw, sh = vh;
+            const videoAspect = video.videoWidth / video.videoHeight;
+            const viewAspect = vw / vh;
+            let sx = 0, sy = 0, sw = video.videoWidth, sh = video.videoHeight;
 
             if (videoAspect > viewAspect) {
-                sw = vh * viewAspect;
-                sx = (vw - sw) * 0.5;
+                sw = video.videoHeight * viewAspect;
+                sx = (video.videoWidth - sw) * 0.5;
             } else {
-                sh = vw / viewAspect;
-                sy = (vh - sh) * 0.5;
+                sh = video.videoWidth / viewAspect;
+                sy = (video.videoHeight - sh) * 0.5;
             }
 
-            trackCtx.drawImage(video, sx, sy, sw, sh, 0, 0, TRACK_W, TRACK_H);
-            const data = trackCtx.getImageData(0, 0, TRACK_W, TRACK_H).data;
-            const lum = new Uint8Array(TRACK_W * TRACK_H);
+            try {
+                trackCtx.drawImage(video, sx, sy, sw, sh, 0, 0, targetW, targetH);
+                const imgData = trackCtx.getImageData(0, 0, targetW, targetH).data;
+                const pixelCount = targetW * targetH;
+                const lum = new Uint8Array(pixelCount);
 
-            for (let i = 0, p = 0; i < lum.length; i++, p += 4) {
-                lum[i] = (data[p] * 77 + data[p + 1] * 150 + data[p + 2] * 29) >> 8;
+                for (let i = 0, j = 0; i < pixelCount; i++, j += 4) {
+                    lum[i] = (imgData[j] * 77 + imgData[j + 1] * 150 + imgData[j + 2] * 29) >> 8;
+                }
+
+                return { lum, width: targetW, height: targetH };
+            } catch (err) {
+                return null;
             }
-            return { lum, width: TRACK_W, height: TRACK_H };
         }
 
-        // Multi-scale radial dark-core vs bright-halo detector (robust in any lighting & immune to background clutter)
-        function detectReticleInRegion(frame, centerNormX, centerNormY, searchRadiusNorm) {
+        // Multi-scale radial dark-core vs bright-halo detector with proximity/scale weighting & sub-pixel refinement
+        function detectReticleInRegion(frame, centerNormX, centerNormY, searchRadiusNorm, expectedRadiusNorm) {
             if (!frame) return null;
             const { lum, width, height } = frame;
 
@@ -1418,55 +1448,77 @@
             const maxY = Math.min(height - 9, cy0 + ry);
 
             // Candidate reticle core radii in pixels
-            const candidateRadii = [6, 9, 13, 18, 24];
+            const candidateRadii = [6, 8, 11, 14, 18, 23];
             const ringAngles = [0, 0.785, 1.571, 2.356, 3.142, 3.927, 4.712, 5.498];
-            const step = 4;
+            const expectedRpx = expectedRadiusNorm ? Math.max(4, expectedRadiusNorm * minDim) : 0;
 
-            let bestScore = 0;
+            const evaluateCandidate = (x, y, r) => {
+                const outerR = Math.round(r * 1.55);
+                if (x - outerR < 1 || x + outerR >= width - 1 || y - outerR < 1 || y + outerR >= height - 1) {
+                    return null;
+                }
+
+                const centerVal = lum[y * width + x];
+                if (centerVal > 165) return null;
+
+                // Sample inner dark core (center + 4 inner points)
+                const innerR = Math.max(2, Math.round(r * 0.48));
+                const coreSum =
+                    centerVal +
+                    lum[y * width + (x + innerR)] +
+                    lum[y * width + (x - innerR)] +
+                    lum[(y + innerR) * width + x] +
+                    lum[(y - innerR) * width + x];
+                const coreMean = coreSum * 0.2;
+
+                // Sample 8-point bright outer halo ring
+                let ringSum = 0;
+                let brighterCount = 0;
+                for (let ai = 0; ai < 8; ai++) {
+                    const hx = Math.round(x + Math.cos(ringAngles[ai]) * outerR);
+                    const hy = Math.round(y + Math.sin(ringAngles[ai]) * outerR);
+                    const hVal = lum[hy * width + hx];
+                    ringSum += hVal;
+                    if (hVal > coreMean + 16) brighterCount++;
+                }
+
+                // Require surrounding bright halo on at least 6 of 8 directions (rejects edges/corners)
+                if (brighterCount < 6) return null;
+
+                const contrast = (ringSum * 0.125) - coreMean;
+                if (contrast <= 24) return null;
+
+                // Weight by proximity and scale consistency so background objects cannot steal lock
+                let weightedScore = contrast;
+                if (expectedRpx > 0) {
+                    const distNorm = Math.hypot((x / width) - centerNormX, (y / height) - centerNormY);
+                    const proxWeight = 1.0 / (1.0 + distNorm * 4.0);
+                    const scaleRatio = r / expectedRpx;
+                    const scaleWeight = (scaleRatio > 0.55 && scaleRatio < 1.8)
+                        ? (1.0 / (1.0 + Math.abs(Math.log(scaleRatio)) * 1.6))
+                        : 0.3;
+                    weightedScore = contrast * proxWeight * scaleWeight;
+                }
+
+                return { contrast, weightedScore };
+            };
+
+            // Pass 1: Coarse scan (step = 3)
+            let bestWeighted = 0;
+            let bestContrast = 0;
             let bestX = 0;
             let bestY = 0;
             let bestR = 10;
 
-            for (let y = minY; y <= maxY; y += step) {
-                for (let x = minX; x <= maxX; x += step) {
-                    const centerVal = lum[y * width + x];
-                    if (centerVal > 165) continue; // Reticle center is darker than bright background
-
+            for (let y = minY; y <= maxY; y += 3) {
+                for (let x = minX; x <= maxX; x += 3) {
+                    if (lum[y * width + x] > 165) continue;
                     for (let ri = 0; ri < candidateRadii.length; ri++) {
                         const r = candidateRadii[ri];
-                        const outerR = Math.round(r * 1.55);
-                        if (x - outerR < 1 || x + outerR >= width - 1 || y - outerR < 1 || y + outerR >= height - 1) {
-                            continue;
-                        }
-
-                        // Sample inner dark core (center + 4 inner points)
-                        const innerR = Math.max(2, Math.round(r * 0.48));
-                        const coreSum =
-                            centerVal +
-                            lum[y * width + (x + innerR)] +
-                            lum[y * width + (x - innerR)] +
-                            lum[(y + innerR) * width + x] +
-                            lum[(y - innerR) * width + x];
-                        const coreMean = coreSum * 0.2;
-
-                        // Sample 8-point bright outer halo ring
-                        let ringSum = 0;
-                        let brighterCount = 0;
-                        for (let ai = 0; ai < 8; ai++) {
-                            const hx = Math.round(x + Math.cos(ringAngles[ai]) * outerR);
-                            const hy = Math.round(y + Math.sin(ringAngles[ai]) * outerR);
-                            const hVal = lum[hy * width + hx];
-                            ringSum += hVal;
-                            if (hVal > coreMean + 16) brighterCount++;
-                        }
-
-                        // Require surrounding bright halo on at least 6 of 8 directions (rejects straight edges)
-                        if (brighterCount < 6) continue;
-
-                        const ringMean = ringSum * 0.125;
-                        const contrast = ringMean - coreMean;
-                        if (contrast > 22 && contrast > bestScore) {
-                            bestScore = contrast;
+                        const res = evaluateCandidate(x, y, r);
+                        if (res && res.weightedScore > bestWeighted) {
+                            bestWeighted = res.weightedScore;
+                            bestContrast = res.contrast;
                             bestX = x;
                             bestY = y;
                             bestR = r;
@@ -1475,21 +1527,41 @@
                 }
             }
 
-            if (bestScore < 22) return null;
+            if (bestContrast < 24) return null;
 
-            // Local dark-pixel centroid refinement strictly inside 1.25 * bestR (prevents background clutter drift)
-            const refR = Math.round(bestR * 1.25);
+            // Pass 2: Fine 1-pixel local peak refinement to eliminate 3-4px grid-quantization pops
+            const fMinX = Math.max(minX, bestX - 3);
+            const fMaxX = Math.min(maxX, bestX + 3);
+            const fMinY = Math.max(minY, bestY - 3);
+            const fMaxY = Math.min(maxY, bestY + 3);
+            for (let y = fMinY; y <= fMaxY; y++) {
+                for (let x = fMinX; x <= fMaxX; x++) {
+                    const res = evaluateCandidate(x, y, bestR);
+                    if (res && res.weightedScore > bestWeighted) {
+                        bestWeighted = res.weightedScore;
+                        bestContrast = res.contrast;
+                        bestX = x;
+                        bestY = y;
+                    }
+                }
+            }
+
+            // Pass 3: Circular-masked dark-pixel sub-pixel centroid refinement
+            const refR = Math.round(bestR * 1.15);
+            const refR2 = refR * refR;
             const rMinX = Math.max(1, bestX - refR);
             const rMaxX = Math.min(width - 2, bestX + refR);
             const rMinY = Math.max(1, bestY - refR);
             const rMaxY = Math.min(height - 2, bestY + refR);
 
-            // Adaptive local threshold halfway between core and halo
-            const localThresh = lum[bestY * width + bestX] + bestScore * 0.45;
+            const localThresh = lum[bestY * width + bestX] + bestContrast * 0.42;
             let sumX = 0, sumY = 0, darkCount = 0;
             for (let y = rMinY; y <= rMaxY; y++) {
+                const dy = y - bestY;
                 const row = y * width;
                 for (let x = rMinX; x <= rMaxX; x++) {
+                    const dx = x - bestX;
+                    if (dx * dx + dy * dy > refR2) continue;
                     if (lum[row + x] < localThresh) {
                         sumX += x;
                         sumY += y;
@@ -1501,7 +1573,7 @@
             const finalX = darkCount >= 10 ? (sumX / darkCount) : bestX;
             const finalY = darkCount >= 10 ? (sumY / darkCount) : bestY;
             const refinedR = darkCount >= 10
-                ? THREE.MathUtils.clamp(Math.sqrt(darkCount / Math.PI), bestR * 0.65, bestR * 1.35)
+                ? THREE.MathUtils.clamp(Math.sqrt(darkCount / Math.PI), bestR * 0.72, bestR * 1.28)
                 : bestR;
 
             return {
@@ -1511,15 +1583,15 @@
             };
         }
 
-        function scanFullFrameForReticle(frame) {
+        function scanFullFrameForReticle(frame, expectedRadiusNorm) {
             if (!frame) return null;
-            return detectReticleInRegion(frame, 0.5, 0.5, 0.44);
+            return detectReticleInRegion(frame, 0.5, 0.5, 0.44, expectedRadiusNorm || 0);
         }
 
-        function detectReticleInFrame(centerNormX, centerNormY, searchRadiusNorm) {
+        function detectReticleInFrame(centerNormX, centerNormY, searchRadiusNorm, expectedRadiusNorm) {
             const frame = captureLuminanceFrame();
             if (!frame) return null;
-            return detectReticleInRegion(frame, centerNormX, centerNormY, searchRadiusNorm);
+            return detectReticleInRegion(frame, centerNormX, centerNormY, searchRadiusNorm, expectedRadiusNorm || 0);
         }
 
         // ============================================================
@@ -1536,71 +1608,120 @@
             return localDir.applyQuaternion(camWorldQuat).normalize();
         }
 
-        // Transform real-world reticle tracking data into XR Origin / Camera Offset 6DoF coordinates.
-        // Because the 3D environment and occluder box stay fixed at world (0, 0, 0) with constant scale,
-        // moving Camera Offset along the tracked ray at the measured real-world distance keeps them
-        // glued to the scannable image at the exact same physical scale regardless of camera proximity.
+        function getMedianRadius(newRadius) {
+            const hist = xrOriginState.radiusHistory;
+            if (newRadius && newRadius > 0.015) {
+                hist.push(newRadius);
+                if (hist.length > 5) hist.shift();
+            }
+            if (hist.length === 0) return xrOriginState.referenceRadiusNorm;
+            const sorted = hist.slice().sort((a, b) => a - b);
+            return sorted[Math.floor(sorted.length / 2)];
+        }
+
+        // Transform real-world reticle tracking data into XR Origin / Camera Offset 6DoF coordinates
+        // using deadzones, median radius filtering, and velocity-capped damping so the portal stays still without popping.
         function applyXROriginTransform(normX, normY, radiusNorm, isInstant) {
             if (!xrOrigin || !cameraOffset || !camera) return;
-
-            // Compute real-world camera distance from apparent reticle size (pinhole projection)
-            let desiredDistance = xrOriginState.trackedDistance;
-            if (radiusNorm && radiusNorm > 0.015 && xrOriginState.referenceRadiusNorm > 0.015) {
-                const rawDist = INITIAL_ANCHOR_DIST * (xrOriginState.referenceRadiusNorm / radiusNorm);
-                const clampedDist = THREE.MathUtils.clamp(rawDist, 0.25, 3.5);
-                const ratio = clampedDist / Math.max(xrOriginState.trackedDistance, 0.05);
-                if (isInstant || (ratio > 0.55 && ratio < 1.85)) {
-                    desiredDistance = clampedDist;
-                }
-            }
 
             if (isInstant) {
                 xrOriginState.smoothedNormX = normX;
                 xrOriginState.smoothedNormY = normY;
-                xrOriginState.trackedDistance = desiredDistance;
-            } else {
-                const moveDist = Math.hypot(normX - xrOriginState.smoothedNormX, normY - xrOriginState.smoothedNormY);
-                const posAlpha = moveDist > 0.012 ? 1.0 : 0.85;
-                xrOriginState.smoothedNormX = THREE.MathUtils.lerp(xrOriginState.smoothedNormX, normX, posAlpha);
-                xrOriginState.smoothedNormY = THREE.MathUtils.lerp(xrOriginState.smoothedNormY, normY, posAlpha);
-                xrOriginState.trackedDistance = THREE.MathUtils.lerp(xrOriginState.trackedDistance, desiredDistance, 0.35);
+                xrOriginState.trackedDistance = INITIAL_ANCHOR_DIST;
+                xrOriginState.radiusHistory = [radiusNorm, radiusNorm, radiusNorm, radiusNorm, radiusNorm];
+
+                const worldRayDir = getWorldRayDirection(normX, normY);
+                cameraOffset.position.copy(worldRayDir).multiplyScalar(-xrOriginState.trackedDistance);
+                xrOrigin.updateMatrixWorld(true);
+                return;
             }
 
-            const worldRayDir = getWorldRayDirection(xrOriginState.smoothedNormX, xrOriginState.smoothedNormY);
+            // 1. Position deadzone + smooth adaptive filter (eliminates idle jitter & frame-to-frame popping)
+            const moveDist = Math.hypot(normX - xrOriginState.smoothedNormX, normY - xrOriginState.smoothedNormY);
+            if (moveDist >= 0.007) {
+                const posAlpha = THREE.MathUtils.clamp((moveDist - 0.007) * 5.0, 0.05, 0.24);
+                xrOriginState.smoothedNormX = THREE.MathUtils.lerp(xrOriginState.smoothedNormX, normX, posAlpha);
+                xrOriginState.smoothedNormY = THREE.MathUtils.lerp(xrOriginState.smoothedNormY, normY, posAlpha);
+            }
 
-            // Solve Camera Offset position so the Trackables anchor at (0, 0, 0) projects precisely onto (normX, normY)
-            cameraOffset.position.copy(worldRayDir).multiplyScalar(-xrOriginState.trackedDistance);
-            xrOrigin.updateMatrixWorld(true);
+            // 2. Median-filtered distance with 8% deadzone & rate clamp (eliminates scale/depth breathing & popping)
+            if (radiusNorm && radiusNorm > 0.015 && xrOriginState.referenceRadiusNorm > 0.015) {
+                const medianR = getMedianRadius(radiusNorm);
+                const rawDist = THREE.MathUtils.clamp(
+                    INITIAL_ANCHOR_DIST * (xrOriginState.referenceRadiusNorm / medianR),
+                    0.35,
+                    3.0
+                );
+                const relDiff = Math.abs(rawDist - xrOriginState.trackedDistance) / Math.max(xrOriginState.trackedDistance, 0.1);
+                if (relDiff > 0.08) {
+                    const step = THREE.MathUtils.clamp((rawDist - xrOriginState.trackedDistance) * 0.08, -0.015, 0.015);
+                    xrOriginState.trackedDistance += step;
+                }
+            }
+
+            // 3. Smoothly solve Camera Offset with world-space deadzone and max per-frame movement cap
+            const worldRayDir = getWorldRayDirection(xrOriginState.smoothedNormX, xrOriginState.smoothedNormY);
+            const desiredOffset = worldRayDir.multiplyScalar(-xrOriginState.trackedDistance);
+            const offsetDelta = desiredOffset.clone().sub(cameraOffset.position);
+            const deltaLen = offsetDelta.length();
+
+            if (deltaLen >= 0.003) {
+                const maxStep = 0.045;
+                const smoothStep = Math.min(deltaLen * 0.22, maxStep);
+                cameraOffset.position.addScaledVector(offsetDelta.normalize(), smoothStep);
+                xrOrigin.updateMatrixWorld(true);
+            }
         }
 
-        // Continuously scan the camera feed and update the XR Origin transform from real-world tracking data
+        // Continuously scan the camera feed and update the XR Origin transform with outlier rejection
         function updateXROriginTracking(now) {
             if (!currentTarget || !camera) return;
-            if (now - lastTrackTime < 16) return; // Continuous ~60Hz visual-inertial scanning
+            if (now < spawnLockUntil) return; // Keep freshly spawned portal steady during initial settle
+            if (now - lastTrackTime < 24) return;
             lastTrackTime = now;
 
             const frame = captureLuminanceFrame();
             if (!frame) return;
 
             const projected = currentTarget.position.clone().project(camera);
-            let searchX = lastDetectedNormX;
-            let searchY = lastDetectedNormY;
+            const expectedR = getMedianRadius(0);
             let det = null;
 
-            if (projected.z < 1 && Math.abs(projected.x) <= 1.08 && Math.abs(projected.y) <= 1.08) {
-                searchX = (projected.x + 1) * 0.5;
-                searchY = (1 - projected.y) * 0.5;
-                const localRadius = lostTrackFrames > 2 ? 0.30 : 0.20;
-                det = detectReticleInRegion(frame, searchX, searchY, localRadius);
+            if (projected.z < 1 && Math.abs(projected.x) <= 1.05 && Math.abs(projected.y) <= 1.05) {
+                const searchX = (projected.x + 1) * 0.5;
+                const searchY = (1 - projected.y) * 0.5;
+                det = detectReticleInRegion(frame, searchX, searchY, 0.14, expectedR);
             }
 
-            if (!det) {
-                det = scanFullFrameForReticle(frame);
+            // Wait 8 consecutive missed frames before widening to full-frame search so random objects never hijack lock
+            if (!det && lostTrackFrames >= 8) {
+                det = scanFullFrameForReticle(frame, expectedR);
             }
 
             if (!det) {
                 lostTrackFrames++;
+                pendingReacquireHits = 0;
                 return;
+            }
+
+            // Outlier rejection: require 3 consistent frames before accepting any sudden large jump
+            const jumpDist = Math.hypot(det.normX - xrOriginState.smoothedNormX, det.normY - xrOriginState.smoothedNormY);
+            if (jumpDist > 0.055) {
+                const reacquireDelta = Math.hypot(det.normX - pendingReacquireX, det.normY - pendingReacquireY);
+                if (pendingReacquireHits > 0 && reacquireDelta < 0.045) {
+                    pendingReacquireHits++;
+                } else {
+                    pendingReacquireHits = 1;
+                }
+                pendingReacquireX = det.normX;
+                pendingReacquireY = det.normY;
+
+                if (pendingReacquireHits < 3) {
+                    return; // Reject transient 1-2 frame false detections
+                }
+                pendingReacquireHits = 0;
+            } else {
+                pendingReacquireHits = 0;
             }
 
             lastDetectedNormX = det.normX;
@@ -1625,6 +1746,9 @@
         function startScanningForReticle() {
             isScanningMarker = true;
             scanDetectHits = 0;
+            scanAccumX = 0;
+            scanAccumY = 0;
+            scanAccumR = 0;
             lastScanCheckTime = 0;
 
             const scannerUI = document.getElementById('scanner-ui');
@@ -1669,6 +1793,8 @@
             lastDetectedNormX = spawnNormX;
             lastDetectedNormY = spawnNormY;
             lostTrackFrames = 0;
+            pendingReacquireHits = 0;
+            spawnLockUntil = performance.now() + 250;
 
             // Calibrate XR Origin reference reticle size at initial spawn distance
             xrOriginState.referenceRadiusNorm = spawnRadiusNorm;
@@ -1823,6 +1949,7 @@
                         frisbeePhase = 'idle';
                         frisbeeMesh.visible = false;
                         misses += 1;
+
                         if (misses >= 20) {
                             isGameOver = true;
                             const overlay = document.getElementById('continue-overlay');
@@ -1835,25 +1962,29 @@
             } else if (frisbeePhase === 'entering') {
                 frisbeeEnterTime += dt;
                 const t = Math.min(frisbeeEnterTime / frisbeeEnterDuration, 1);
+                const easeOut = 1 - Math.pow(1 - t, 2);
 
-                frisbeeMesh.position.lerpVectors(frisbeeDropStart, frisbeeDropEnd, t * t);
-                frisbeeMesh.rotation.y += dt * (8 * (1 - t));
-                frisbeeMesh.scale.setScalar(0.16);
+                // Drop into the lower catching tray while settling flat
+                frisbeeMesh.position.lerpVectors(frisbeeDropStart, frisbeeDropEnd, easeOut);
+                frisbeeMesh.rotation.y += dt * (10 * (1 - t));
+                frisbeeMesh.scale.setScalar(THREE.MathUtils.lerp(0.18, 0.16, easeOut));
 
-                // Rattle the disc golf basket chains on impact
+                // Rattle the hanging basket chains on impact
                 if (currentTarget) {
                     const chains = currentTarget.getObjectByName('basket-chains');
                     if (chains) {
-                        const sway = Math.sin(t * Math.PI * 5) * 0.22 * (1 - t);
-                        chains.rotation.z = sway;
-                        chains.rotation.x = sway * 0.6;
+                        const shake = Math.sin(t * Math.PI * 8) * (1 - t) * 0.18;
+                        chains.rotation.z = shake;
+                        chains.rotation.x = shake * 0.6;
                     }
                 }
 
                 if (t >= 1) {
                     if (currentTarget) {
                         const chains = currentTarget.getObjectByName('basket-chains');
-                        if (chains) chains.rotation.set(0, 0, 0);
+                        if (chains) {
+                            chains.rotation.set(0, 0, 0);
+                        }
                     }
                     frisbeeActive = false;
                     frisbeePhase = 'idle';
@@ -1920,33 +2051,46 @@
                 xrOrigin.updateMatrixWorld(true);
             }
 
-            // Active live reticle scanning during the scanning phase
-            if (isScanningMarker && (now - lastScanCheckTime >= 75)) {
+            // Active live reticle scanning during the scanning phase (averaged across 4 consistent frames)
+            if (isScanningMarker && (now - lastScanCheckTime >= 60)) {
                 lastScanCheckTime = now;
                 // Prioritize the center scanner frame, then fall back to full-frame search
                 const frame = captureLuminanceFrame();
                 const det = frame
-                    ? (detectReticleInRegion(frame, 0.5, 0.5, 0.24) || scanFullFrameForReticle(frame))
+                    ? (detectReticleInRegion(frame, 0.5, 0.5, 0.24, 0) || scanFullFrameForReticle(frame, 0))
                     : null;
 
                 const scannerFrameEl = document.getElementById('scanner-frame');
                 if (det) {
                     const delta = Math.hypot(det.normX - lastScanNormX, det.normY - lastScanNormY);
-                    if (scanDetectHits === 0 || delta < 0.12) {
+                    if (scanDetectHits === 0 || delta < 0.06) {
                         scanDetectHits++;
+                        scanAccumX += det.normX;
+                        scanAccumY += det.normY;
+                        scanAccumR += det.radiusNorm;
                     } else {
                         scanDetectHits = 1;
+                        scanAccumX = det.normX;
+                        scanAccumY = det.normY;
+                        scanAccumR = det.radiusNorm;
                     }
                     lastScanNormX = det.normX;
                     lastScanNormY = det.normY;
                     if (scannerFrameEl) scannerFrameEl.style.borderStyle = 'solid';
 
-                    if (scanDetectHits >= 2) {
-                        completeReticleScan(det);
+                    if (scanDetectHits >= 4) {
+                        completeReticleScan({
+                            normX: scanAccumX / scanDetectHits,
+                            normY: scanAccumY / scanDetectHits,
+                            radiusNorm: scanAccumR / scanDetectHits
+                        });
                     }
                 } else {
-                    scanDetectHits = Math.max(0, scanDetectHits - 1);
-                    if (scannerFrameEl && scanDetectHits === 0) scannerFrameEl.style.borderStyle = 'dashed';
+                    scanDetectHits = 0;
+                    scanAccumX = 0;
+                    scanAccumY = 0;
+                    scanAccumR = 0;
+                    if (scannerFrameEl) scannerFrameEl.style.borderStyle = 'dashed';
                 }
             }
 
