@@ -500,6 +500,37 @@
         // ============================================================
         // 4. BUILD 3D PARK ENVIRONMENT + LIGHT-BLUE CAVITY + OCCLUDER BOX
         // ============================================================
+        function createGrassTexture() {
+            const c = document.createElement('canvas');
+            c.width = 256;
+            c.height = 256;
+            const ctx = c.getContext('2d');
+
+            // Base lush green fill
+            ctx.fillStyle = '#4E8C2B';
+            ctx.fillRect(0, 0, 256, 256);
+
+            // Mottled grass blades & sunlit speckles matching the reference renders
+            const tones = ['#386E1D', '#5CA232', '#74B843', '#2E5917', '#9AD16B', '#DCE8C8'];
+            for (let i = 0; i < 3600; i++) {
+                ctx.fillStyle = tones[i % tones.length];
+                const x = (Math.sin(i * 12.9898) * 43758.5453) % 1;
+                const y = (Math.sin(i * 78.233) * 43758.5453) % 1;
+                const px = Math.abs(x) * 256;
+                const py = Math.abs(y) * 256;
+                const w = 1.5 + (i % 3);
+                const h = 2.0 + ((i >> 2) % 4);
+                ctx.fillRect(px, py, w, h);
+            }
+
+            const tex = new THREE.CanvasTexture(c);
+            tex.wrapS = THREE.RepeatWrapping;
+            tex.wrapT = THREE.RepeatWrapping;
+            tex.repeat.set(2, 2.5);
+            tex.encoding = THREE.sRGBEncoding;
+            return tex;
+        }
+
         function buildTargetTemplate() {
             const root = new THREE.Group();
             root.name = 'portal-root';
@@ -536,7 +567,6 @@
             };
 
             const wallT = 0.008;
-            // Left, right, top, bottom, and back occluder shells (front opening stays open)
             pivot.add(makeOccluderWall(wallT, occH, occD, -(cavityW / 2 + wallT / 2), 0, -cavityD / 2));
             pivot.add(makeOccluderWall(wallT, occH, occD,  (cavityW / 2 + wallT / 2), 0, -cavityD / 2));
             pivot.add(makeOccluderWall(occW, wallT, occD, 0,  (cavityH / 2 + wallT / 2), -cavityD / 2));
@@ -550,204 +580,288 @@
             const ceilingBlueMat = new THREE.MeshStandardMaterial({ color: 0xc2e6f5, roughness: 0.85, metalness: 0.05 });
             const floorBlueMat = new THREE.MeshStandardMaterial({ color: 0x96cbe0, roughness: 0.9, metalness: 0.05 });
 
-            // Back wall
             const backWall = new THREE.Mesh(new THREE.PlaneGeometry(cavityW, cavityH), wallBlueMat);
             backWall.position.set(0, 0, -cavityD);
             pivot.add(backWall);
 
-            // Left interior wall
             const leftWall = new THREE.Mesh(new THREE.PlaneGeometry(cavityD, cavityH), wallBlueMat);
             leftWall.rotation.y = Math.PI / 2;
             leftWall.position.set(-cavityW / 2, 0, -cavityD / 2);
             pivot.add(leftWall);
 
-            // Right interior wall
             const rightWall = new THREE.Mesh(new THREE.PlaneGeometry(cavityD, cavityH), wallBlueMat);
             rightWall.rotation.y = -Math.PI / 2;
             rightWall.position.set(cavityW / 2, 0, -cavityD / 2);
             pivot.add(rightWall);
 
-            // Ceiling
             const ceiling = new THREE.Mesh(new THREE.PlaneGeometry(cavityW, cavityD), ceilingBlueMat);
             ceiling.rotation.x = Math.PI / 2;
             ceiling.position.set(0, cavityH / 2, -cavityD / 2);
             pivot.add(ceiling);
 
-            // Sub-floor
             const subFloor = new THREE.Mesh(new THREE.PlaneGeometry(cavityW, cavityD), floorBlueMat);
             subFloor.rotation.x = -Math.PI / 2;
             subFloor.position.set(0, -cavityH / 2, -cavityD / 2);
             pivot.add(subFloor);
 
             // ------------------------------------------------------------
-            // C. 3D Park Environment Fitted Cleanly Inside the Cavity
+            // C. 3D Park Environment Matched to Reference Renders
             // ------------------------------------------------------------
             const parkGroup = new THREE.Group();
             parkGroup.name = 'park-environment';
-            // Rest the park base directly on the cavity floor
-            const baseThickness = 0.012;
+            const baseThickness = 0.008;
             const floorY = -cavityH / 2 + baseThickness / 2;
             parkGroup.position.set(0, floorY, -cavityD / 2);
             pivot.add(parkGroup);
 
-            // Grass base matching exact cavity width & depth
-            const grassMat = new THREE.MeshStandardMaterial({ color: 0x4CAF50, roughness: 0.9 });
+            // Textured lush grass base matching exact cavity footprint
+            const grassTex = createGrassTexture();
+            const grassTopMat = new THREE.MeshStandardMaterial({ map: grassTex, roughness: 0.92 });
+            const grassEdgeMat = new THREE.MeshStandardMaterial({ color: 0xD8E2CE, roughness: 0.95 });
             const grassBase = new THREE.Mesh(
                 new THREE.BoxGeometry(cavityW - 0.002, baseThickness, cavityD - 0.002),
-                grassMat
+                [grassEdgeMat, grassEdgeMat, grassTopMat, grassEdgeMat, grassEdgeMat, grassEdgeMat]
             );
             grassBase.receiveShadow = true;
             parkGroup.add(grassBase);
 
             const groundTopY = baseThickness / 2;
 
-            // Winding stone walkway
-            const pathMat = new THREE.MeshStandardMaterial({ color: 0xD7CCC8, roughness: 0.95 });
-            const pathSegments = [
-                { x: 0.015, z: 0.095, w: 0.036, d: 0.055, ry: 0.12 },
-                { x: 0.005, z: 0.04,  w: 0.036, d: 0.06,  ry: -0.15 },
-                { x: 0.012, z: -0.02, w: 0.036, d: 0.06,  ry: 0.1 }
+            // Curved U-shaped light concrete walkway (matching topview.jpg)
+            const pathMat = new THREE.MeshStandardMaterial({ color: 0xECEAE2, roughness: 0.88 });
+            const pathCurvePoints = [
+                new THREE.Vector3( 0.098, 0,  0.004),
+                new THREE.Vector3( 0.072, 0,  0.036),
+                new THREE.Vector3( 0.038, 0,  0.068),
+                new THREE.Vector3(-0.008, 0,  0.074),
+                new THREE.Vector3(-0.058, 0,  0.056),
+                new THREE.Vector3(-0.084, 0,  0.018),
+                new THREE.Vector3(-0.088, 0, -0.022)
             ];
-            pathSegments.forEach(seg => {
-                const p = new THREE.Mesh(new THREE.BoxGeometry(seg.w, 0.0025, seg.d), pathMat);
-                p.position.set(seg.x, groundTopY + 0.0012, seg.z);
-                p.rotation.y = seg.ry;
-                parkGroup.add(p);
-            });
+            const pathCurve = new THREE.CatmullRomCurve3(pathCurvePoints);
+            const pathSamples = 28;
+            const pathHalfW = 0.0135;
+            const pathShape = new THREE.Shape();
+            const leftEdge = [];
+            const rightEdge = [];
 
-            // Front-left Pink-Topped Purple 3D Block with Live Point Scoreboard on Front Face (+z)
-            const blockW = 0.056;
-            const blockH = 0.052;
-            const blockD = 0.052;
-            const purpleSideMat = new THREE.MeshStandardMaterial({ color: 0x6D3EA8, roughness: 0.65 });
-            const pinkTopMat = new THREE.MeshStandardMaterial({ color: 0xFF7EB6, roughness: 0.55 });
+            for (let i = 0; i <= pathSamples; i++) {
+                const t = i / pathSamples;
+                const pt = pathCurve.getPoint(t);
+                const tan = pathCurve.getTangent(t).normalize();
+                const nx = -tan.z;
+                const nz = tan.x;
+                leftEdge.push(new THREE.Vector2(pt.x + nx * pathHalfW, -(pt.z + nz * pathHalfW)));
+                rightEdge.push(new THREE.Vector2(pt.x - nx * pathHalfW, -(pt.z - nz * pathHalfW)));
+            }
+            pathShape.moveTo(leftEdge[0].x, leftEdge[0].y);
+            for (let i = 1; i < leftEdge.length; i++) pathShape.lineTo(leftEdge[i].x, leftEdge[i].y);
+            for (let i = rightEdge.length - 1; i >= 0; i--) pathShape.lineTo(rightEdge[i].x, rightEdge[i].y);
+            pathShape.closePath();
+
+            const pathGeom = new THREE.ExtrudeGeometry(pathShape, { depth: 0.0022, bevelEnabled: false });
+            pathGeom.rotateX(-Math.PI / 2);
+            const pathMesh = new THREE.Mesh(pathGeom, pathMat);
+            pathMesh.position.y = groundTopY + 0.0004;
+            pathMesh.receiveShadow = true;
+            parkGroup.add(pathMesh);
+
+            // Front-left Sleek Pink-Topped Purple Block with Live Scoreboard on Front Face (+z)
+            const blockW = 0.092;
+            const blockH = 0.036;
+            const blockD = 0.024;
+            const purpleSideMat = new THREE.MeshStandardMaterial({ color: 0x6E1E5B, roughness: 0.6 });
+            const pinkTopMat = new THREE.MeshStandardMaterial({ color: 0xFFB6E1, roughness: 0.5 });
             const frontScoreMat = new THREE.MeshStandardMaterial({
                 map: createBlockScoreboardTexture(),
                 roughness: 0.5
             });
 
-            // BoxGeometry material order: +x, -x, +y (top), -y, +z (front), -z
-            const blockMaterials = [
-                purpleSideMat,
-                purpleSideMat,
-                pinkTopMat,
-                purpleSideMat,
-                frontScoreMat,
-                purpleSideMat
-            ];
             const scoreBlock = new THREE.Mesh(
                 new THREE.BoxGeometry(blockW, blockH, blockD),
-                blockMaterials
+                [purpleSideMat, purpleSideMat, pinkTopMat, purpleSideMat, frontScoreMat, purpleSideMat]
             );
             scoreBlock.name = 'pink-purple-score-block';
-            // Tucked cleanly inside the front-left corner of the cavity footprint
             scoreBlock.position.set(
-                -cavityW / 2 + blockW / 2 + 0.008,
+                -cavityW / 2 + blockW / 2 + 0.004,
                 groundTopY + blockH / 2,
-                cavityD / 2 - blockD / 2 - 0.012
+                cavityD / 2 - blockD / 2 - 0.004
             );
             parkGroup.add(scoreBlock);
 
-            // Stylized Low-Poly Park Trees (scaled to stay cleanly below cavity ceiling)
-            const trunkMat = new THREE.MeshStandardMaterial({ color: 0x6D4C41, roughness: 0.9 });
-            const leafMat1 = new THREE.MeshStandardMaterial({ color: 0x2E7D32, roughness: 0.8 });
-            const leafMat2 = new THREE.MeshStandardMaterial({ color: 0x43A047, roughness: 0.8 });
+            // Modern Dark-Mahogany Street Lamp Post (right curve of walkway)
+            const lampGroup = new THREE.Group();
+            lampGroup.name = 'park-lamp-post';
+            const lampMat = new THREE.MeshStandardMaterial({ color: 0x3D0F0B, roughness: 0.55, metalness: 0.2 });
+            const postH = 0.112;
+            const post = new THREE.Mesh(new THREE.BoxGeometry(0.0075, postH, 0.0075), lampMat);
+            post.position.y = postH / 2;
+            lampGroup.add(post);
 
-            function createTree(x, z, scale) {
-                const tree = new THREE.Group();
-                const trunkH = 0.042 * scale;
-                const trunk = new THREE.Mesh(
-                    new THREE.CylinderGeometry(0.005 * scale, 0.008 * scale, trunkH, 7),
-                    trunkMat
-                );
-                trunk.position.y = trunkH / 2;
-                tree.add(trunk);
+            const lampHead = new THREE.Mesh(new THREE.BoxGeometry(0.015, 0.0095, 0.021), lampMat);
+            lampHead.position.set(0, postH - 0.005, -0.0065);
+            lampGroup.add(lampHead);
 
-                const cone1 = new THREE.Mesh(
-                    new THREE.ConeGeometry(0.028 * scale, 0.055 * scale, 7),
-                    leafMat1
-                );
-                cone1.position.y = trunkH + 0.022 * scale;
-                tree.add(cone1);
+            const lampCap = new THREE.Mesh(new THREE.BoxGeometry(0.005, 0.004, 0.005), lampMat);
+            lampCap.position.set(0, postH + 0.001, -0.003);
+            lampGroup.add(lampCap);
 
-                const cone2 = new THREE.Mesh(
-                    new THREE.ConeGeometry(0.021 * scale, 0.045 * scale, 7),
-                    leafMat2
-                );
-                cone2.position.y = trunkH + 0.048 * scale;
-                tree.add(cone2);
+            lampGroup.position.set(0.038, groundTopY, 0.052);
+            lampGroup.rotation.y = 0.42;
+            parkGroup.add(lampGroup);
 
-                tree.position.set(x, groundTopY, z);
-                return tree;
-            }
+            // Olive-Green Cylindrical Trash Can (beside lamp post on inner curve)
+            const binGroup = new THREE.Group();
+            binGroup.name = 'park-trash-can';
+            const binMat = new THREE.MeshStandardMaterial({ color: 0x3F5E2B, roughness: 0.65, metalness: 0.15 });
+            const binBody = new THREE.Mesh(new THREE.CylinderGeometry(0.0085, 0.0078, 0.019, 14), binMat);
+            binBody.position.y = 0.0095;
+            binGroup.add(binBody);
 
-            parkGroup.add(createTree(-0.072, -0.075, 1.05));
-            parkGroup.add(createTree( 0.072, -0.085, 1.15));
-            parkGroup.add(createTree( 0.075,  0.045, 0.92));
-            parkGroup.add(createTree(-0.075, -0.005, 0.85));
+            const binRim = new THREE.Mesh(new THREE.TorusGeometry(0.0087, 0.0014, 8, 16), binMat);
+            binRim.rotation.x = Math.PI / 2;
+            binRim.position.y = 0.0185;
+            binGroup.add(binRim);
 
-            // Disc Golf Basket (Target)
+            const binBand = new THREE.Mesh(new THREE.TorusGeometry(0.0083, 0.0009, 6, 16), binMat);
+            binBand.rotation.x = Math.PI / 2;
+            binBand.position.y = 0.0095;
+            binGroup.add(binBand);
+
+            binGroup.position.set(0.024, groundTopY, 0.044);
+            parkGroup.add(binGroup);
+
+            // Purple-Topped Disc Golf Basket (center-left clearing, matching reference renders)
             const basketGroup = new THREE.Group();
             basketGroup.name = 'disc-golf-basket';
-            basketGroup.position.set(0.0, groundTopY, -0.055);
+            basketGroup.position.set(-0.026, groundTopY, -0.002);
             parkGroup.add(basketGroup);
 
-            const metalMat = new THREE.MeshStandardMaterial({ color: 0xE0E0E0, metalness: 0.65, roughness: 0.35 });
-            const bandMat = new THREE.MeshStandardMaterial({ color: 0xFFCA28, metalness: 0.25, roughness: 0.4 });
+            const metalMat = new THREE.MeshStandardMaterial({ color: 0xB8C0C8, metalness: 0.65, roughness: 0.35 });
+            const purpleBandMat = new THREE.MeshStandardMaterial({ color: 0x7A5CE6, metalness: 0.25, roughness: 0.4 });
             const chainMat = new THREE.MeshStandardMaterial({ color: 0xCFD8DC, metalness: 0.8, roughness: 0.25 });
 
-            // Base ring & center pole
-            const baseDisc = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.02, 0.004, 16), metalMat);
-            baseDisc.position.y = 0.002;
+            const baseDisc = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.012, 0.0025, 16), metalMat);
+            baseDisc.position.y = 0.0012;
             basketGroup.add(baseDisc);
 
-            const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.003, 0.003, 0.115, 10), metalMat);
-            pole.position.y = 0.058;
+            const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.002, 0.002, 0.068, 10), metalMat);
+            pole.position.y = 0.034;
             basketGroup.add(pole);
 
-            // Catching tray (hollow open basket)
-            const trayBottom = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.022, 0.004, 16), metalMat);
-            trayBottom.position.y = 0.052;
+            const trayBottom = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.013, 0.0025, 16), metalMat);
+            trayBottom.position.y = 0.028;
             basketGroup.add(trayBottom);
 
-            const trayRim = new THREE.Mesh(new THREE.TorusGeometry(0.028, 0.0025, 8, 20), metalMat);
+            const trayRim = new THREE.Mesh(new THREE.TorusGeometry(0.017, 0.0016, 8, 20), metalMat);
             trayRim.rotation.x = Math.PI / 2;
-            trayRim.position.y = 0.068;
+            trayRim.position.y = 0.038;
             basketGroup.add(trayRim);
 
-            // Tray vertical ribs
             for (let i = 0; i < 10; i++) {
                 const angle = (i / 10) * Math.PI * 2;
-                const rib = new THREE.Mesh(new THREE.CylinderGeometry(0.0012, 0.0012, 0.017, 6), metalMat);
-                rib.position.set(Math.cos(angle) * 0.026, 0.06, Math.sin(angle) * 0.026);
+                const rib = new THREE.Mesh(new THREE.CylinderGeometry(0.0008, 0.0008, 0.010, 6), metalMat);
+                rib.position.set(Math.cos(angle) * 0.016, 0.033, Math.sin(angle) * 0.016);
                 basketGroup.add(rib);
             }
 
-            // Top yellow championship band
-            const topBand = new THREE.Mesh(new THREE.CylinderGeometry(0.027, 0.027, 0.012, 18, 1, true), bandMat);
-            topBand.position.y = 0.108;
+            // Purple top championship band (matches reference images)
+            const topBand = new THREE.Mesh(new THREE.CylinderGeometry(0.0165, 0.0165, 0.007, 18), purpleBandMat);
+            topBand.position.y = 0.064;
             basketGroup.add(topBand);
 
-            const topCap = new THREE.Mesh(new THREE.TorusGeometry(0.027, 0.0022, 8, 20), bandMat);
-            topCap.rotation.x = Math.PI / 2;
-            topCap.position.y = 0.114;
-            basketGroup.add(topCap);
-
-            // Hanging chains group (rattles on frisbee entry)
             const chainsGroup = new THREE.Group();
             chainsGroup.name = 'basket-chains';
-            chainsGroup.position.y = 0.105;
+            chainsGroup.position.y = 0.061;
             basketGroup.add(chainsGroup);
 
             const chainCount = 12;
             for (let i = 0; i < chainCount; i++) {
                 const angle = (i / chainCount) * Math.PI * 2;
-                const chain = new THREE.Mesh(new THREE.CylinderGeometry(0.0011, 0.0011, 0.044, 5), chainMat);
-                chain.position.set(Math.cos(angle) * 0.017, -0.022, Math.sin(angle) * 0.017);
+                const chain = new THREE.Mesh(new THREE.CylinderGeometry(0.0007, 0.0007, 0.026, 5), chainMat);
+                chain.position.set(Math.cos(angle) * 0.0105, -0.013, Math.sin(angle) * 0.0105);
                 chain.rotation.z = Math.cos(angle) * 0.16;
                 chain.rotation.x = -Math.sin(angle) * 0.16;
                 chainsGroup.add(chain);
             }
+
+            // ------------------------------------------------------------
+            // Organic Olive-Green Trees with Dusty-Rose / Bronze Leaf Clusters
+            // (Hero Tall Tree, Medium Center Tree, Slender Right Sapling)
+            // ------------------------------------------------------------
+            const oliveTrunkMat = new THREE.MeshStandardMaterial({ color: 0x4A5E28, roughness: 0.88 });
+            const leafLightMat = new THREE.MeshStandardMaterial({ color: 0xD4B2A3, roughness: 0.82 });
+            const leafMidMat   = new THREE.MeshStandardMaterial({ color: 0x8F6556, roughness: 0.86 });
+            const leafDarkMat  = new THREE.MeshStandardMaterial({ color: 0x4E3228, roughness: 0.90 });
+
+            function addBranchSegment(parent, start, end, rBottom, rTop) {
+                const dir = new THREE.Vector3().subVectors(end, start);
+                const len = dir.length();
+                const geom = new THREE.CylinderGeometry(rTop, rBottom, len, 8);
+                const mesh = new THREE.Mesh(geom, oliveTrunkMat);
+                mesh.position.copy(start).addScaledVector(dir, 0.5);
+                mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.clone().normalize());
+                parent.add(mesh);
+            }
+
+            function addLeafCluster(parent, center, radius, seed) {
+                const cluster = new THREE.Group();
+                cluster.position.copy(center);
+                const mats = [leafLightMat, leafMidMat, leafDarkMat];
+                const subCount = 11;
+                for (let i = 0; i < subCount; i++) {
+                    const a1 = (i / subCount) * Math.PI * 2 + seed;
+                    const a2 = Math.sin(i * 2.3 + seed) * 0.7;
+                    const dist = (i === 0 ? 0 : radius * (0.38 + ((i * 37) % 10) * 0.032));
+                    const subR = radius * (i === 0 ? 0.65 : (0.36 + ((i * 19) % 10) * 0.025));
+                    const puff = new THREE.Mesh(new THREE.DodecahedronGeometry(subR, 0), mats[i % mats.length]);
+                    puff.position.set(
+                        Math.cos(a1) * Math.cos(a2) * dist,
+                        Math.sin(a2) * dist + (i % 3 === 0 ? radius * 0.14 : -radius * 0.06),
+                        Math.sin(a1) * Math.cos(a2) * dist
+                    );
+                    puff.rotation.set(i * 0.8, i * 1.1, i * 0.5);
+                    cluster.add(puff);
+                }
+                parent.add(cluster);
+            }
+
+            // 1. Tall Hero Tree (Back-Left)
+            const heroTree = new THREE.Group();
+            heroTree.position.set(-0.044, groundTopY, -0.068);
+            addBranchSegment(heroTree, new THREE.Vector3(0, 0, 0), new THREE.Vector3(-0.002, 0.145, 0), 0.0155, 0.0085);
+            // Upper forked canopy branches
+            addBranchSegment(heroTree, new THREE.Vector3(-0.002, 0.140, 0), new THREE.Vector3(-0.012, 0.205, -0.004), 0.0075, 0.0045);
+            addBranchSegment(heroTree, new THREE.Vector3(-0.002, 0.140, 0), new THREE.Vector3( 0.024, 0.196,  0.008), 0.0070, 0.0040);
+            // Lower sweeping forward-right branch
+            addBranchSegment(heroTree, new THREE.Vector3(0, 0.072, 0.002), new THREE.Vector3(0.036, 0.106, 0.026), 0.0068, 0.0038);
+            addLeafCluster(heroTree, new THREE.Vector3(-0.014, 0.214, -0.004), 0.034, 1.1);
+            addLeafCluster(heroTree, new THREE.Vector3( 0.026, 0.204,  0.010), 0.030, 2.4);
+            addLeafCluster(heroTree, new THREE.Vector3( 0.040, 0.118,  0.028), 0.024, 3.7);
+            parkGroup.add(heroTree);
+
+            // 2. Medium Tree (Back-Center)
+            const midTree = new THREE.Group();
+            midTree.position.set(0.004, groundTopY, -0.064);
+            addBranchSegment(midTree, new THREE.Vector3(0, 0, 0), new THREE.Vector3(0.003, 0.118, 0.002), 0.0125, 0.0065);
+            addBranchSegment(midTree, new THREE.Vector3(0.002, 0.066, 0.002), new THREE.Vector3(-0.030, 0.102, 0.028), 0.0058, 0.0032);
+            addBranchSegment(midTree, new THREE.Vector3(0.003, 0.088, 0.002), new THREE.Vector3( 0.034, 0.126, 0.014), 0.0055, 0.0030);
+            addBranchSegment(midTree, new THREE.Vector3(0.003, 0.114, 0.002), new THREE.Vector3( 0.008, 0.148, -0.010), 0.0055, 0.0032);
+            addLeafCluster(midTree, new THREE.Vector3(-0.034, 0.112, 0.032), 0.027, 4.2);
+            addLeafCluster(midTree, new THREE.Vector3( 0.038, 0.132, 0.016), 0.028, 5.5);
+            addLeafCluster(midTree, new THREE.Vector3( 0.008, 0.154, -0.010), 0.025, 6.8);
+            parkGroup.add(midTree);
+
+            // 3. Slender Sapling Tree (Back-Right)
+            const sapling = new THREE.Group();
+            sapling.position.set(0.056, groundTopY, -0.048);
+            addBranchSegment(sapling, new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 0.102, 0), 0.0042, 0.0020);
+            addBranchSegment(sapling, new THREE.Vector3(0, 0.048, 0), new THREE.Vector3( 0.018, 0.070,  0.012), 0.0020, 0.0012);
+            addBranchSegment(sapling, new THREE.Vector3(0, 0.062, 0), new THREE.Vector3(-0.016, 0.084, -0.008), 0.0020, 0.0012);
+            addLeafCluster(sapling, new THREE.Vector3( 0.000, 0.108,  0.000), 0.016, 7.3);
+            addLeafCluster(sapling, new THREE.Vector3( 0.020, 0.074,  0.014), 0.011, 8.1);
+            addLeafCluster(sapling, new THREE.Vector3(-0.018, 0.088, -0.008), 0.010, 9.4);
+            parkGroup.add(sapling);
 
             return root;
         }
@@ -823,109 +937,119 @@
             return { lum, width: TRACK_W, height: TRACK_H };
         }
 
+        // Multi-scale radial dark-core vs bright-halo detector (robust in any lighting & immune to background clutter)
         function detectReticleInRegion(frame, centerNormX, centerNormY, searchRadiusNorm) {
             if (!frame) return null;
             const { lum, width, height } = frame;
 
-            const cx = Math.round(THREE.MathUtils.clamp(centerNormX, 0.05, 0.95) * width);
-            const cy = Math.round(THREE.MathUtils.clamp(centerNormY, 0.05, 0.95) * height);
-            const rx = Math.max(10, Math.round(searchRadiusNorm * width));
-            const ry = Math.max(10, Math.round(searchRadiusNorm * height));
+            const minDim = Math.min(width, height);
+            const cx0 = Math.round(THREE.MathUtils.clamp(centerNormX, 0.08, 0.92) * width);
+            const cy0 = Math.round(THREE.MathUtils.clamp(centerNormY, 0.08, 0.92) * height);
+            const rx = Math.max(8, Math.round(searchRadiusNorm * width));
+            const ry = Math.max(8, Math.round(searchRadiusNorm * height));
 
-            const minX = Math.max(2, cx - rx);
-            const maxX = Math.min(width - 3, cx + rx);
-            const minY = Math.max(2, cy - ry);
-            const maxY = Math.min(height - 3, cy + ry);
+            const minX = Math.max(8, cx0 - rx);
+            const maxX = Math.min(width - 9, cx0 + rx);
+            const minY = Math.max(8, cy0 - ry);
+            const maxY = Math.min(height - 9, cy0 + ry);
 
-            // Compute regional luminance stats
-            let sum = 0;
-            let count = 0;
-            for (let y = minY; y <= maxY; y += 2) {
-                const row = y * width;
-                for (let x = minX; x <= maxX; x += 2) {
-                    sum += lum[row + x];
-                    count++;
-                }
-            }
-            if (count === 0) return null;
-            const meanLum = sum / count;
-            const darkThresh = Math.min(105, meanLum * 0.62);
+            // Candidate reticle core radii in pixels
+            const candidateRadii = [6, 9, 13, 18, 24];
+            const ringAngles = [0, 0.785, 1.571, 2.356, 3.142, 3.927, 4.712, 5.498];
+            const step = 4;
 
-            // Pass 1: Locate dark central disc centroid
-            let sumX = 0, sumY = 0, darkCount = 0;
-            let bMinX = maxX, bMaxX = minX, bMinY = maxY, bMaxY = minY;
+            let bestScore = 0;
+            let bestX = 0;
+            let bestY = 0;
+            let bestR = 10;
 
-            for (let y = minY; y <= maxY; y++) {
-                const row = y * width;
-                for (let x = minX; x <= maxX; x++) {
-                    if (lum[row + x] < darkThresh) {
-                        sumX += x;
-                        sumY += y;
-                        darkCount++;
-                        if (x < bMinX) bMinX = x;
-                        if (x > bMaxX) bMaxX = x;
-                        if (y < bMinY) bMinY = y;
-                        if (y > bMaxY) bMaxY = y;
+            for (let y = minY; y <= maxY; y += step) {
+                for (let x = minX; x <= maxX; x += step) {
+                    const centerVal = lum[y * width + x];
+                    if (centerVal > 165) continue; // Reticle center is darker than bright background
+
+                    for (let ri = 0; ri < candidateRadii.length; ri++) {
+                        const r = candidateRadii[ri];
+                        const outerR = Math.round(r * 1.55);
+                        if (x - outerR < 1 || x + outerR >= width - 1 || y - outerR < 1 || y + outerR >= height - 1) {
+                            continue;
+                        }
+
+                        // Sample inner dark core (center + 4 inner points)
+                        const innerR = Math.max(2, Math.round(r * 0.48));
+                        const coreSum =
+                            centerVal +
+                            lum[y * width + (x + innerR)] +
+                            lum[y * width + (x - innerR)] +
+                            lum[(y + innerR) * width + x] +
+                            lum[(y - innerR) * width + x];
+                        const coreMean = coreSum * 0.2;
+
+                        // Sample 8-point bright outer halo ring
+                        let ringSum = 0;
+                        let brighterCount = 0;
+                        for (let ai = 0; ai < 8; ai++) {
+                            const hx = Math.round(x + Math.cos(ringAngles[ai]) * outerR);
+                            const hy = Math.round(y + Math.sin(ringAngles[ai]) * outerR);
+                            const hVal = lum[hy * width + hx];
+                            ringSum += hVal;
+                            if (hVal > coreMean + 16) brighterCount++;
+                        }
+
+                        // Require surrounding bright halo on at least 6 of 8 directions (rejects straight edges)
+                        if (brighterCount < 6) continue;
+
+                        const ringMean = ringSum * 0.125;
+                        const contrast = ringMean - coreMean;
+                        if (contrast > 22 && contrast > bestScore) {
+                            bestScore = contrast;
+                            bestX = x;
+                            bestY = y;
+                            bestR = r;
+                        }
                     }
                 }
             }
 
-            if (darkCount < 18) return null;
+            if (bestScore < 22) return null;
 
-            const detX = sumX / darkCount;
-            const detY = sumY / darkCount;
-            const boxW = Math.max(4, bMaxX - bMinX);
-            const boxH = Math.max(4, bMaxY - bMinY);
+            // Local dark-pixel centroid refinement strictly inside 1.25 * bestR (prevents background clutter drift)
+            const refR = Math.round(bestR * 1.25);
+            const rMinX = Math.max(1, bestX - refR);
+            const rMaxX = Math.min(width - 2, bestX + refR);
+            const rMinY = Math.max(1, bestY - refR);
+            const rMaxY = Math.min(height - 2, bestY + refR);
 
-            // Circularity check to reject elongated shadows
-            const aspect = boxW / boxH;
-            if (aspect < 0.5 || aspect > 2.0) return null;
-
-            const radiusPx = Math.sqrt(darkCount / Math.PI);
-            if (radiusPx < 3.5 || radiusPx > Math.min(width, height) * 0.42) return null;
-
-            // Pass 2: Verify bright outer halo across 4 quadrants around the dark disc
-            const haloR = Math.min(Math.min(width, height) * 0.45, radiusPx * 1.65);
-            const sampleAngles = [0, Math.PI * 0.5, Math.PI, Math.PI * 1.5];
-            let brightQuadrants = 0;
-            let haloSum = 0;
-            let haloSamples = 0;
-
-            for (let i = 0; i < sampleAngles.length; i++) {
-                const a = sampleAngles[i];
-                const hx = Math.round(detX + Math.cos(a) * haloR);
-                const hy = Math.round(detY + Math.sin(a) * haloR);
-                if (hx >= 1 && hx < width - 1 && hy >= 1 && hy < height - 1) {
-                    const val = lum[hy * width + hx];
-                    haloSum += val;
-                    haloSamples++;
-                    if (val > darkThresh + 22) brightQuadrants++;
+            // Adaptive local threshold halfway between core and halo
+            const localThresh = lum[bestY * width + bestX] + bestScore * 0.45;
+            let sumX = 0, sumY = 0, darkCount = 0;
+            for (let y = rMinY; y <= rMaxY; y++) {
+                const row = y * width;
+                for (let x = rMinX; x <= rMaxX; x++) {
+                    if (lum[row + x] < localThresh) {
+                        sumX += x;
+                        sumY += y;
+                        darkCount++;
+                    }
                 }
             }
 
-            if (haloSamples < 3 || brightQuadrants < 3) return null;
-            const haloMean = haloSum / haloSamples;
-            if (haloMean - darkThresh < 18) return null;
+            const finalX = darkCount >= 10 ? (sumX / darkCount) : bestX;
+            const finalY = darkCount >= 10 ? (sumY / darkCount) : bestY;
+            const refinedR = darkCount >= 10
+                ? THREE.MathUtils.clamp(Math.sqrt(darkCount / Math.PI), bestR * 0.65, bestR * 1.35)
+                : bestR;
 
             return {
-                normX: detX / width,
-                normY: detY / height,
-                radiusNorm: radiusPx / Math.min(width, height)
+                normX: finalX / width,
+                normY: finalY / height,
+                radiusNorm: refinedR / minDim
             };
         }
 
         function scanFullFrameForReticle(frame) {
             if (!frame) return null;
-            const grid = [
-                [0.5, 0.5],
-                [0.25, 0.3], [0.75, 0.3],
-                [0.25, 0.7], [0.75, 0.7]
-            ];
-            for (let i = 0; i < grid.length; i++) {
-                const det = detectReticleInRegion(frame, grid[i][0], grid[i][1], 0.26);
-                if (det) return det;
-            }
-            return null;
+            return detectReticleInRegion(frame, 0.5, 0.5, 0.44);
         }
 
         function detectReticleInFrame(centerNormX, centerNormY, searchRadiusNorm) {
@@ -1169,11 +1293,15 @@
             frisbeeMesh.visible = true;
 
             if (frisbeeIsHit && currentTarget) {
+                const chains = currentTarget.getObjectByName('basket-chains');
                 const basket = currentTarget.getObjectByName('disc-golf-basket');
-                if (basket) {
-                    basket.getWorldPosition(frisbeeTargetPoint);
+                if (chains) {
+                    chains.getWorldPosition(frisbeeTargetPoint);
                     // Aim directly into the center of the hanging chains
-                    frisbeeTargetPoint.y += 0.082 * (currentTarget.scale.y || PORTAL_BASE_SCALE);
+                    frisbeeTargetPoint.y -= 0.011 * (currentTarget.scale.y || PORTAL_BASE_SCALE);
+                } else if (basket) {
+                    basket.getWorldPosition(frisbeeTargetPoint);
+                    frisbeeTargetPoint.y += 0.048 * (currentTarget.scale.y || PORTAL_BASE_SCALE);
                 } else {
                     frisbeeTargetPoint.copy(currentTarget.position);
                 }
@@ -1328,24 +1456,32 @@
             }
 
             // Active live reticle scanning during the scanning phase
-            if (isScanningMarker && (now - lastScanCheckTime >= 90)) {
+            if (isScanningMarker && (now - lastScanCheckTime >= 75)) {
                 lastScanCheckTime = now;
-                const det = detectReticleInFrame(0.5, 0.5, 0.40);
+                // Prioritize the center scanner frame, then fall back to full-frame search
+                const frame = captureLuminanceFrame();
+                const det = frame
+                    ? (detectReticleInRegion(frame, 0.5, 0.5, 0.24) || scanFullFrameForReticle(frame))
+                    : null;
+
+                const scannerFrameEl = document.getElementById('scanner-frame');
                 if (det) {
                     const delta = Math.hypot(det.normX - lastScanNormX, det.normY - lastScanNormY);
-                    if (scanDetectHits === 0 || delta < 0.08) {
+                    if (scanDetectHits === 0 || delta < 0.12) {
                         scanDetectHits++;
                     } else {
                         scanDetectHits = 1;
                     }
                     lastScanNormX = det.normX;
                     lastScanNormY = det.normY;
+                    if (scannerFrameEl) scannerFrameEl.style.borderStyle = 'solid';
 
-                    if (scanDetectHits >= 3) {
+                    if (scanDetectHits >= 2) {
                         completeReticleScan(det);
                     }
                 } else {
-                    scanDetectHits = 0;
+                    scanDetectHits = Math.max(0, scanDetectHits - 1);
+                    if (scannerFrameEl && scanDetectHits === 0) scannerFrameEl.style.borderStyle = 'dashed';
                 }
             }
 
