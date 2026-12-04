@@ -286,25 +286,80 @@
         const INITIAL_ANCHOR_DIST = 0.9144; // 3 feet initial distance
         const PORTAL_BASE_SCALE = 2.0;   // Doubled constant real-world scale of the 3D environment and occluder box
 
+        // Industry-standard One-Euro Filter: rock-steady when still, near-zero lag when moving
+        class OneEuroFilter {
+            constructor(minCutoff = 2.0, beta = 45.0, dCutoff = 1.0) {
+                this.minCutoff = minCutoff;
+                this.beta = beta;
+                this.dCutoff = dCutoff;
+                this.xPrev = null;
+                this.dxPrev = 0;
+                this.tPrev = null;
+            }
+            reset(val, t) {
+                this.xPrev = val;
+                this.dxPrev = 0;
+                this.tPrev = t;
+            }
+            alpha(cutoff, dt) {
+                const tau = 1.0 / (2 * Math.PI * cutoff);
+                return 1.0 / (1.0 + tau / Math.max(dt, 1e-4));
+            }
+            filter(val, t) {
+                if (this.xPrev === null || this.tPrev === null) {
+                    this.reset(val, t);
+                    return val;
+                }
+                const dt = Math.max((t - this.tPrev) / 1000, 1 / 120);
+                this.tPrev = t;
+                const dx = (val - this.xPrev) / dt;
+                const aD = this.alpha(this.dCutoff, dt);
+                const dxHat = aD * dx + (1 - aD) * this.dxPrev;
+                this.dxPrev = dxHat;
+
+                const cutoff = this.minCutoff + this.beta * Math.abs(dxHat);
+                const aX = this.alpha(cutoff, dt);
+                const xHat = aX * val + (1 - aX) * this.xPrev;
+                this.xPrev = xHat;
+                return xHat;
+            }
+        }
+
         // XR Origin Real-World Tracking State
         const xrOriginState = {
             referenceRadiusNorm: 0.14,
             trackedDistance: INITIAL_ANCHOR_DIST,
             smoothedNormX: 0.5,
             smoothedNormY: 0.5,
-            radiusHistory: []
+            trackedScaleNorm: 0.14,
+            filterX: new OneEuroFilter(2.2, 55.0, 1.0),
+            filterY: new OneEuroFilter(2.2, 55.0, 1.0),
+            filterScale: new OneEuroFilter(0.6, 8.0, 1.0),
+            isReticleLocked: false,
+            lastVideoTime: -1,
+            lastMatchVideoTime: -1,
+            anchorScreenUpAngle: 0
+        };
+
+        // Captured Visual Image Template (ZNCC) for Sub-Pixel Locking onto the Scannable Image
+        const reticleTemplate = {
+            valid: false,
+            fineU: null,
+            fineV: null,
+            fineVals: null,
+            fineCount: 0,
+            coarseU: null,
+            coarseV: null,
+            coarseVals: null,
+            coarseCount: 0,
+            baseRadiusNorm: 0.14
         };
 
         // World-Space Anchor & Visual Reticle Tracking Variables
         let anchorQuaternion = new THREE.Quaternion();
-        let lastTrackTime = 0;
         let lastDetectedNormX = 0.5;
         let lastDetectedNormY = 0.5;
         let lostTrackFrames = 0;
-        let spawnLockUntil = 0;
-        let pendingReacquireHits = 0;
-        let pendingReacquireX = 0.5;
-        let pendingReacquireY = 0.5;
 
         // Live Scanner Detection State (Multi-Frame Averaged for Pop-Free Spawn)
         let lastScanCheckTime = 0;
@@ -1447,8 +1502,8 @@
             const minY = Math.max(8, cy0 - ry);
             const maxY = Math.min(height - 9, cy0 + ry);
 
-            // Candidate reticle core radii in pixels
-            const candidateRadii = [6, 8, 11, 14, 18, 23];
+            // Expanded candidate reticle core radii in pixels (supports close-up and far camera distances)
+            const candidateRadii = [5, 7, 10, 14, 19, 25, 32, 40];
             const ringAngles = [0, 0.785, 1.571, 2.356, 3.142, 3.927, 4.712, 5.498];
             const expectedRpx = expectedRadiusNorm ? Math.max(4, expectedRadiusNorm * minDim) : 0;
 
@@ -1594,6 +1649,287 @@
             return detectReticleInRegion(frame, centerNormX, centerNormY, searchRadiusNorm, expectedRadiusNorm || 0);
         }
 
+        // Compute screen-space roll angle of world UP so ZNCC template tracking stays locked when tilting the phone
+        function getCameraScreenUpAngle() {
+            if (!camera) return 0;
+            const camWorldQuat = new THREE.Quaternion();
+            camera.getWorldQuaternion(camWorldQuat);
+            const localUp = new THREE.Vector3(0, 1, 0).applyQuaternion(camWorldQuat.invert());
+            return Math.atan2(localUp.x, localUp.y);
+        }
+
+        // Bilinear luminance sampler for sub-pixel visual template matching
+        function sampleLuminanceBilinear(lum, width, x, y) {
+            const x0 = x | 0;
+            const y0 = y | 0;
+            const fx = x - x0;
+            const fy = y - y0;
+            const idx = y0 * width + x0;
+            const top = lum[idx] + (lum[idx + 1] - lum[idx]) * fx;
+            const bot = lum[idx + width] + (lum[idx + width + 1] - lum[idx + width]) * fx;
+            return top + (bot - top) * fy;
+        }
+
+        // Capture a circularly-masked, illumination-invariant ZNCC visual template directly from the scannable image
+        function captureReticleTemplate(frame, normX, normY, radiusNorm) {
+            reticleTemplate.valid = false;
+            if (!frame) return false;
+
+            const { lum, width, height } = frame;
+            const minDim = Math.min(width, height);
+            const cx = normX * width;
+            const cy = normY * height;
+            // Cover the dark core, internal pattern, and concentric outer rings
+            const patchRadiusPx = THREE.MathUtils.clamp(radiusNorm * minDim * 1.65, 10, minDim * 0.42);
+
+            if (cx - patchRadiusPx < 1 || cx + patchRadiusPx >= width - 2 ||
+                cy - patchRadiusPx < 1 || cy + patchRadiusPx >= height - 2) {
+                return false;
+            }
+
+            const buildGrid = (gridSize) => {
+                const uList = [];
+                const vList = [];
+                const rawList = [];
+                for (let gy = 0; gy < gridSize; gy++) {
+                    const v = ((gy + 0.5) / gridSize) * 2 - 1;
+                    for (let gx = 0; gx < gridSize; gx++) {
+                        const u = ((gx + 0.5) / gridSize) * 2 - 1;
+                        if (u * u + v * v > 0.96) continue;
+                        const sx = cx + u * patchRadiusPx;
+                        const sy = cy + v * patchRadiusPx;
+                        uList.push(u);
+                        vList.push(v);
+                        rawList.push(sampleLuminanceBilinear(lum, width, sx, sy));
+                    }
+                }
+                const count = rawList.length;
+                if (count < 16) return null;
+
+                let mean = 0;
+                for (let i = 0; i < count; i++) mean += rawList[i];
+                mean /= count;
+
+                let normSq = 0;
+                const vals = new Float32Array(count);
+                for (let i = 0; i < count; i++) {
+                    const d = rawList[i] - mean;
+                    vals[i] = d;
+                    normSq += d * d;
+                }
+                const std = Math.sqrt(normSq / count);
+                if (std < 5.0) return null; // Reject blank/featureless frames
+
+                const invNorm = 1.0 / Math.sqrt(normSq);
+                for (let i = 0; i < count; i++) vals[i] *= invNorm;
+
+                return {
+                    u: new Float32Array(uList),
+                    v: new Float32Array(vList),
+                    vals,
+                    count
+                };
+            };
+
+            const fine = buildGrid(16);
+            const coarse = buildGrid(8);
+            if (!fine || !coarse) return false;
+
+            reticleTemplate.fineU = fine.u;
+            reticleTemplate.fineV = fine.v;
+            reticleTemplate.fineVals = fine.vals;
+            reticleTemplate.fineCount = fine.count;
+
+            reticleTemplate.coarseU = coarse.u;
+            reticleTemplate.coarseV = coarse.v;
+            reticleTemplate.coarseVals = coarse.vals;
+            reticleTemplate.coarseCount = coarse.count;
+
+            reticleTemplate.baseRadiusNorm = patchRadiusPx / minDim;
+            reticleTemplate.valid = true;
+            return true;
+        }
+
+        // Fast single-pass Zero-Mean Normalized Cross-Correlation (ZNCC) in [-1, +1]
+        function evaluateZNCC(frame, cx, cy, scalePx, cosR, sinR, useCoarse) {
+            const { lum, width, height } = frame;
+            if (cx - scalePx < 1 || cx + scalePx >= width - 2 ||
+                cy - scalePx < 1 || cy + scalePx >= height - 2) {
+                return -1;
+            }
+
+            const uArr = useCoarse ? reticleTemplate.coarseU : reticleTemplate.fineU;
+            const vArr = useCoarse ? reticleTemplate.coarseV : reticleTemplate.fineV;
+            const tArr = useCoarse ? reticleTemplate.coarseVals : reticleTemplate.fineVals;
+            const count = useCoarse ? reticleTemplate.coarseCount : reticleTemplate.fineCount;
+
+            let sumP = 0;
+            let sumP2 = 0;
+            let dot = 0;
+
+            for (let i = 0; i < count; i++) {
+                const u = uArr[i];
+                const v = vArr[i];
+                const rx = (u * cosR - v * sinR) * scalePx;
+                const ry = (u * sinR + v * cosR) * scalePx;
+                const val = sampleLuminanceBilinear(lum, width, cx + rx, cy + ry);
+                sumP += val;
+                sumP2 += val * val;
+                dot += val * tArr[i];
+            }
+
+            const varP = sumP2 - (sumP * sumP) / count;
+            if (varP < count * 9.0) return -1;
+            return dot / Math.sqrt(varP);
+        }
+
+        // Coarse-to-fine, roll-compensated, multi-scale ZNCC tracker with parabolic sub-pixel peak fitting
+        function trackReticleTemplate(frame, predNormX, predNormY, fallbackNormX, fallbackNormY, rollDelta, wideSearch) {
+            if (!frame || !reticleTemplate.valid) return null;
+
+            const { width, height } = frame;
+            const minDim = Math.min(width, height);
+            const curScalePx = THREE.MathUtils.clamp(
+                xrOriginState.trackedScaleNorm * minDim * 1.65,
+                8,
+                minDim * 0.45
+            );
+            const cosR = Math.cos(rollDelta);
+            const sinR = Math.sin(rollDelta);
+
+            const margin = Math.ceil(curScalePx) + 2;
+            const clampMinX = margin;
+            const clampMaxX = width - 1 - margin;
+            const clampMinY = margin;
+            const clampMaxY = height - 1 - margin;
+            if (clampMinX >= clampMaxX || clampMinY >= clampMaxY) return null;
+
+            let bestScore = -1;
+            let bestX = Math.round(fallbackNormX * width);
+            let bestY = Math.round(fallbackNormY * height);
+
+            const searchWindow = (centerNx, centerNy, radiusPx, step) => {
+                const cx = Math.round(centerNx * width);
+                const cy = Math.round(centerNy * height);
+                const x0 = Math.max(clampMinX, cx - radiusPx);
+                const x1 = Math.min(clampMaxX, cx + radiusPx);
+                const y0 = Math.max(clampMinY, cy - radiusPx);
+                const y1 = Math.min(clampMaxY, cy + radiusPx);
+
+                for (let y = y0; y <= y1; y += step) {
+                    for (let x = x0; x <= x1; x += step) {
+                        const s = evaluateZNCC(frame, x, y, curScalePx, cosR, sinR, true);
+                        if (s > bestScore) {
+                            bestScore = s;
+                            bestX = x;
+                            bestY = y;
+                        }
+                    }
+                }
+            };
+
+            // Pass 1: Coarse search around gyro-predicted position AND last known position (handles fast rotation & translation)
+            if (wideSearch) {
+                searchWindow(0.5, 0.5, Math.max(width, height), 4);
+            } else {
+                const localSearchR = Math.max(22, Math.round(minDim * 0.22));
+                if (predNormX >= 0.02 && predNormX <= 0.98 && predNormY >= 0.02 && predNormY <= 0.98) {
+                    searchWindow(predNormX, predNormY, localSearchR, 3);
+                }
+                const predDeltaPx = Math.hypot((predNormX - fallbackNormX) * width, (predNormY - fallbackNormY) * height);
+                if (predDeltaPx > 8 || bestScore < 0.68) {
+                    searchWindow(fallbackNormX, fallbackNormY, localSearchR, 3);
+                }
+                // If still low (very fast whip movement), immediately expand to a fast coarse full-frame sweep
+                if (bestScore < 0.56) {
+                    searchWindow(0.5, 0.5, Math.max(width, height), 5);
+                }
+            }
+
+            if (bestScore < 0.42) return null;
+
+            // Pass 2: Fine 1-pixel refinement using full 16x16 circular ZNCC patch
+            let fineBest = -1;
+            let fx = bestX;
+            let fy = bestY;
+            const fMinX = Math.max(clampMinX, bestX - 4);
+            const fMaxX = Math.min(clampMaxX, bestX + 4);
+            const fMinY = Math.max(clampMinY, bestY - 4);
+            const fMaxY = Math.min(clampMaxY, bestY + 4);
+
+            for (let y = fMinY; y <= fMaxY; y++) {
+                for (let x = fMinX; x <= fMaxX; x++) {
+                    const s = evaluateZNCC(frame, x, y, curScalePx, cosR, sinR, false);
+                    if (s > fineBest) {
+                        fineBest = s;
+                        fx = x;
+                        fy = y;
+                    }
+                }
+            }
+
+            // Require stronger match when re-acquiring from wide search so background objects never hijack lock
+            const acceptThreshold = wideSearch ? 0.62 : 0.52;
+            if (fineBest < acceptThreshold) return null;
+
+            // Pass 3: Parabolic sub-pixel peak interpolation (~0.1px accuracy, eliminates integer stepping)
+            const cL = evaluateZNCC(frame, fx - 1, fy, curScalePx, cosR, sinR, false);
+            const cR = evaluateZNCC(frame, fx + 1, fy, curScalePx, cosR, sinR, false);
+            const cU = evaluateZNCC(frame, fx, fy - 1, curScalePx, cosR, sinR, false);
+            const cD = evaluateZNCC(frame, fx, fy + 1, curScalePx, cosR, sinR, false);
+
+            let subX = 0;
+            let subY = 0;
+            if (cL > 0 && cR > 0 && fineBest >= cL && fineBest >= cR) {
+                const denomX = cL - 2 * fineBest + cR;
+                if (Math.abs(denomX) > 1e-5) {
+                    subX = THREE.MathUtils.clamp(0.5 * (cL - cR) / denomX, -0.5, 0.5);
+                }
+            }
+            if (cU > 0 && cD > 0 && fineBest >= cU && fineBest >= cD) {
+                const denomY = cU - 2 * fineBest + cD;
+                if (Math.abs(denomY) > 1e-5) {
+                    subY = THREE.MathUtils.clamp(0.5 * (cU - cD) / denomY, -0.5, 0.5);
+                }
+            }
+
+            const finalX = fx + subX;
+            const finalY = fy + subY;
+
+            // Pass 4: Smooth multi-scale tracking (tracks camera proximity to keep real-world scale glued to the image)
+            let updatedScalePx = curScalePx;
+            const sLowPx = curScalePx * 0.94;
+            const sHighPx = curScalePx * 1.06;
+            const scoreMid = fineBest;
+            const scoreLow = evaluateZNCC(frame, finalX, finalY, sLowPx, cosR, sinR, false);
+            const scoreHigh = evaluateZNCC(frame, finalX, finalY, sHighPx, cosR, sinR, false);
+
+            if (scoreLow > 0 && scoreHigh > 0) {
+                if (scoreLow > scoreMid + 0.004 && scoreLow >= scoreHigh) {
+                    updatedScalePx = curScalePx * 0.97;
+                } else if (scoreHigh > scoreMid + 0.004 && scoreHigh > scoreLow) {
+                    updatedScalePx = curScalePx * 1.03;
+                } else if (scoreMid >= scoreLow && scoreMid >= scoreHigh) {
+                    const denomS = scoreLow - 2 * scoreMid + scoreHigh;
+                    if (Math.abs(denomS) > 1e-5) {
+                        const subS = THREE.MathUtils.clamp(0.5 * (scoreLow - scoreHigh) / denomS, -0.5, 0.5);
+                        updatedScalePx = curScalePx * (1 + subS * 0.06);
+                    }
+                }
+            }
+
+            const minAllowedScale = Math.max(8, reticleTemplate.baseRadiusNorm * minDim * 0.35);
+            const maxAllowedScale = Math.min(minDim * 0.45, reticleTemplate.baseRadiusNorm * minDim * 2.8);
+            updatedScalePx = THREE.MathUtils.clamp(updatedScalePx, minAllowedScale, maxAllowedScale);
+
+            return {
+                normX: finalX / width,
+                normY: finalY / height,
+                radiusNorm: (updatedScalePx / 1.65) / minDim,
+                score: fineBest
+            };
+        }
+
         // ============================================================
         // 7. UNITY-STYLE XR ORIGIN REAL-WORLD TRACKING TRANSFORM
         // ============================================================
@@ -1608,127 +1944,140 @@
             return localDir.applyQuaternion(camWorldQuat).normalize();
         }
 
-        function getMedianRadius(newRadius) {
-            const hist = xrOriginState.radiusHistory;
-            if (newRadius && newRadius > 0.015) {
-                hist.push(newRadius);
-                if (hist.length > 5) hist.shift();
-            }
-            if (hist.length === 0) return xrOriginState.referenceRadiusNorm;
-            const sorted = hist.slice().sort((a, b) => a - b);
-            return sorted[Math.floor(sorted.length / 2)];
+        // Directly solve XR Origin's Camera Offset so Trackables origin (0,0,0) projects to the EXACT tracked reticle pixel
+        function applyXROriginCameraLock() {
+            if (!xrOrigin || !cameraOffset || !camera) return;
+            const worldRayDir = getWorldRayDirection(xrOriginState.smoothedNormX, xrOriginState.smoothedNormY);
+            cameraOffset.position.copy(worldRayDir).multiplyScalar(-xrOriginState.trackedDistance);
+            xrOrigin.updateMatrixWorld(true);
         }
 
-        // Transform real-world reticle tracking data into XR Origin / Camera Offset 6DoF coordinates
-        // using deadzones, median radius filtering, and velocity-capped damping so the portal stays still without popping.
-        function applyXROriginTransform(normX, normY, radiusNorm, isInstant) {
+        // Transform real-world reticle tracking data into XR Origin 6DoF coordinates via One-Euro filtering (zero sliding & zero jitter)
+        function applyXROriginTransform(normX, normY, radiusNorm, isInstant, now) {
             if (!xrOrigin || !cameraOffset || !camera) return;
+            const ts = now || performance.now();
 
             if (isInstant) {
                 xrOriginState.smoothedNormX = normX;
                 xrOriginState.smoothedNormY = normY;
+                xrOriginState.trackedScaleNorm = radiusNorm;
                 xrOriginState.trackedDistance = INITIAL_ANCHOR_DIST;
-                xrOriginState.radiusHistory = [radiusNorm, radiusNorm, radiusNorm, radiusNorm, radiusNorm];
-
-                const worldRayDir = getWorldRayDirection(normX, normY);
-                cameraOffset.position.copy(worldRayDir).multiplyScalar(-xrOriginState.trackedDistance);
-                xrOrigin.updateMatrixWorld(true);
+                xrOriginState.filterX.reset(normX, ts);
+                xrOriginState.filterY.reset(normY, ts);
+                xrOriginState.filterScale.reset(radiusNorm, ts);
+                applyXROriginCameraLock();
                 return;
             }
 
-            // 1. Position deadzone + smooth adaptive filter (eliminates idle jitter & frame-to-frame popping)
-            const moveDist = Math.hypot(normX - xrOriginState.smoothedNormX, normY - xrOriginState.smoothedNormY);
-            if (moveDist >= 0.007) {
-                const posAlpha = THREE.MathUtils.clamp((moveDist - 0.007) * 5.0, 0.05, 0.24);
-                xrOriginState.smoothedNormX = THREE.MathUtils.lerp(xrOriginState.smoothedNormX, normX, posAlpha);
-                xrOriginState.smoothedNormY = THREE.MathUtils.lerp(xrOriginState.smoothedNormY, normY, posAlpha);
-            }
+            // One-Euro filter: smooths tiny sensor noise when still, tracks with zero lag when moving
+            xrOriginState.smoothedNormX = xrOriginState.filterX.filter(normX, ts);
+            xrOriginState.smoothedNormY = xrOriginState.filterY.filter(normY, ts);
 
-            // 2. Median-filtered distance with 8% deadzone & rate clamp (eliminates scale/depth breathing & popping)
+            // Smoothly update physical camera-to-image distance so portal scale stays glued 1:1 to the scannable image
             if (radiusNorm && radiusNorm > 0.015 && xrOriginState.referenceRadiusNorm > 0.015) {
-                const medianR = getMedianRadius(radiusNorm);
-                const rawDist = THREE.MathUtils.clamp(
-                    INITIAL_ANCHOR_DIST * (xrOriginState.referenceRadiusNorm / medianR),
-                    0.35,
-                    3.0
+                const filteredR = xrOriginState.filterScale.filter(radiusNorm, ts);
+                xrOriginState.trackedScaleNorm = filteredR;
+                xrOriginState.trackedDistance = THREE.MathUtils.clamp(
+                    INITIAL_ANCHOR_DIST * (xrOriginState.referenceRadiusNorm / filteredR),
+                    0.32,
+                    3.2
                 );
-                const relDiff = Math.abs(rawDist - xrOriginState.trackedDistance) / Math.max(xrOriginState.trackedDistance, 0.1);
-                if (relDiff > 0.08) {
-                    const step = THREE.MathUtils.clamp((rawDist - xrOriginState.trackedDistance) * 0.08, -0.015, 0.015);
-                    xrOriginState.trackedDistance += step;
-                }
             }
 
-            // 3. Smoothly solve Camera Offset with world-space deadzone and max per-frame movement cap
-            const worldRayDir = getWorldRayDirection(xrOriginState.smoothedNormX, xrOriginState.smoothedNormY);
-            const desiredOffset = worldRayDir.multiplyScalar(-xrOriginState.trackedDistance);
-            const offsetDelta = desiredOffset.clone().sub(cameraOffset.position);
-            const deltaLen = offsetDelta.length();
-
-            if (deltaLen >= 0.003) {
-                const maxStep = 0.045;
-                const smoothStep = Math.min(deltaLen * 0.22, maxStep);
-                cameraOffset.position.addScaledVector(offsetDelta.normalize(), smoothStep);
-                xrOrigin.updateMatrixWorld(true);
-            }
+            applyXROriginCameraLock();
         }
 
-        // Continuously scan the camera feed and update the XR Origin transform with outlier rejection
+        // Continuously track the scannable image on every new camera video frame and keep XR Origin locked
         function updateXROriginTracking(now) {
             if (!currentTarget || !camera) return;
-            if (now < spawnLockUntil) return; // Keep freshly spawned portal steady during initial settle
-            if (now - lastTrackTime < 24) return;
-            lastTrackTime = now;
+
+            const video = document.getElementById('camera-feed');
+            if (!video || video.readyState < 2 || !video.videoWidth) return;
+
+            // Only run computer-vision tracking when the camera feed delivers a fresh video frame
+            const curVideoTime = video.currentTime;
+            if (curVideoTime === xrOriginState.lastVideoTime) {
+                // While the same video frame is still displayed, keep the portal pinned to that video frame's exact pixels
+                if (xrOriginState.isReticleLocked && xrOriginState.lastMatchVideoTime === curVideoTime) {
+                    applyXROriginCameraLock();
+                }
+                return;
+            }
+            xrOriginState.lastVideoTime = curVideoTime;
 
             const frame = captureLuminanceFrame();
             if (!frame) return;
 
+            // Predict where the scannable image should appear using the updated mobile gyroscope pose
             const projected = currentTarget.position.clone().project(camera);
-            const expectedR = getMedianRadius(0);
-            let det = null;
-
-            if (projected.z < 1 && Math.abs(projected.x) <= 1.05 && Math.abs(projected.y) <= 1.05) {
-                const searchX = (projected.x + 1) * 0.5;
-                const searchY = (1 - projected.y) * 0.5;
-                det = detectReticleInRegion(frame, searchX, searchY, 0.14, expectedR);
+            let predNormX = lastDetectedNormX;
+            let predNormY = lastDetectedNormY;
+            if (projected.z < 1 && Math.abs(projected.x) <= 1.25 && Math.abs(projected.y) <= 1.25) {
+                predNormX = (projected.x + 1) * 0.5;
+                predNormY = (1 - projected.y) * 0.5;
             }
 
-            // Wait 8 consecutive missed frames before widening to full-frame search so random objects never hijack lock
-            if (!det && lostTrackFrames >= 8) {
-                det = scanFullFrameForReticle(frame, expectedR);
+            const rollDelta = getCameraScreenUpAngle() - xrOriginState.anchorScreenUpAngle;
+            let det = null;
+
+            if (reticleTemplate.valid) {
+                // Primary tracker: roll-compensated sub-pixel ZNCC visual image template tracking
+                const doWideSearch = lostTrackFrames >= 3;
+                det = trackReticleTemplate(
+                    frame,
+                    predNormX,
+                    predNormY,
+                    lastDetectedNormX,
+                    lastDetectedNormY,
+                    rollDelta,
+                    doWideSearch
+                );
+
+                // If completely lost for several frames, also try radial disc detection verified by ZNCC
+                if (!det && lostTrackFrames >= 6 && (lostTrackFrames % 3 === 0)) {
+                    const radialCand = scanFullFrameForReticle(frame, xrOriginState.trackedScaleNorm);
+                    if (radialCand) {
+                        const minDim = Math.min(frame.width, frame.height);
+                        const testScore = evaluateZNCC(
+                            frame,
+                            radialCand.normX * frame.width,
+                            radialCand.normY * frame.height,
+                            THREE.MathUtils.clamp(radialCand.radiusNorm * minDim * 1.65, 8, minDim * 0.45),
+                            Math.cos(rollDelta),
+                            Math.sin(rollDelta),
+                            false
+                        );
+                        if (testScore >= 0.55) {
+                            det = radialCand;
+                        }
+                    }
+                }
+            } else {
+                // Fallback if template could not be captured at spawn: try capturing once the camera settles
+                det = detectReticleInRegion(frame, predNormX, predNormY, 0.22, xrOriginState.trackedScaleNorm) ||
+                      scanFullFrameForReticle(frame, xrOriginState.trackedScaleNorm);
+                if (det) {
+                    captureReticleTemplate(frame, det.normX, det.normY, det.radiusNorm);
+                    xrOriginState.anchorScreenUpAngle = getCameraScreenUpAngle();
+                }
             }
 
             if (!det) {
                 lostTrackFrames++;
-                pendingReacquireHits = 0;
+                // Release screen-pinning when the scannable image leaves the camera view so the portal stays naturally in world space
+                xrOriginState.isReticleLocked = false;
                 return;
             }
 
-            // Outlier rejection: require 3 consistent frames before accepting any sudden large jump
-            const jumpDist = Math.hypot(det.normX - xrOriginState.smoothedNormX, det.normY - xrOriginState.smoothedNormY);
-            if (jumpDist > 0.055) {
-                const reacquireDelta = Math.hypot(det.normX - pendingReacquireX, det.normY - pendingReacquireY);
-                if (pendingReacquireHits > 0 && reacquireDelta < 0.045) {
-                    pendingReacquireHits++;
-                } else {
-                    pendingReacquireHits = 1;
-                }
-                pendingReacquireX = det.normX;
-                pendingReacquireY = det.normY;
-
-                if (pendingReacquireHits < 3) {
-                    return; // Reject transient 1-2 frame false detections
-                }
-                pendingReacquireHits = 0;
-            } else {
-                pendingReacquireHits = 0;
-            }
-
+            const wasLost = !xrOriginState.isReticleLocked && lostTrackFrames >= 3;
             lastDetectedNormX = det.normX;
             lastDetectedNormY = det.normY;
             lostTrackFrames = 0;
+            xrOriginState.isReticleLocked = true;
+            xrOriginState.lastMatchVideoTime = curVideoTime;
 
-            applyXROriginTransform(det.normX, det.normY, det.radiusNorm, false);
+            // Snap cleanly on re-acquisition after being off-screen; One-Euro filter during continuous lock
+            applyXROriginTransform(det.normX, det.normY, det.radiusNorm, wasLost, now);
             maintainPortalScale(currentTarget);
         }
 
@@ -1785,7 +2134,8 @@
 
             xrOrigin.updateMatrixWorld(true);
 
-            const initialDet = initialDetOverride || detectReticleInFrame(0.5, 0.5, 0.40);
+            const spawnFrame = captureLuminanceFrame();
+            const initialDet = initialDetOverride || (spawnFrame ? detectReticleInRegion(spawnFrame, 0.5, 0.5, 0.40, 0) : null);
             const spawnNormX = initialDet ? initialDet.normX : 0.5;
             const spawnNormY = initialDet ? initialDet.normY : 0.5;
             const spawnRadiusNorm = (initialDet && initialDet.radiusNorm > 0.015) ? initialDet.radiusNorm : 0.14;
@@ -1793,15 +2143,26 @@
             lastDetectedNormX = spawnNormX;
             lastDetectedNormY = spawnNormY;
             lostTrackFrames = 0;
-            pendingReacquireHits = 0;
-            spawnLockUntil = performance.now() + 250;
 
-            // Calibrate XR Origin reference reticle size at initial spawn distance
+            // Calibrate XR Origin reference reticle size & roll angle at spawn
             xrOriginState.referenceRadiusNorm = spawnRadiusNorm;
+            xrOriginState.trackedScaleNorm = spawnRadiusNorm;
             xrOriginState.trackedDistance = INITIAL_ANCHOR_DIST;
+            xrOriginState.anchorScreenUpAngle = getCameraScreenUpAngle();
+            xrOriginState.isReticleLocked = true;
+            const video = document.getElementById('camera-feed');
+            if (video) {
+                xrOriginState.lastVideoTime = video.currentTime;
+                xrOriginState.lastMatchVideoTime = video.currentTime;
+            }
 
-            // Place the XR Origin camera at the tracked real-world offset from origin (0, 0, 0)
-            applyXROriginTransform(spawnNormX, spawnNormY, spawnRadiusNorm, true);
+            // Capture the exact visual ZNCC template of the scannable image from the live camera feed
+            if (spawnFrame) {
+                captureReticleTemplate(spawnFrame, spawnNormX, spawnNormY, spawnRadiusNorm);
+            }
+
+            // Place the XR Origin camera at the tracked real-world offset from origin (0, 0, 0) immediately (no settle freeze)
+            applyXROriginTransform(spawnNormX, spawnNormY, spawnRadiusNorm, true, performance.now());
 
             // Use the built high-detail portal directly (preserves all InstancedMesh instanceColor buffers in r128)
             const targetPortal = targetTemplateMesh;
