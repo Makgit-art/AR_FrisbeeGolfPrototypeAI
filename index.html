@@ -8,7 +8,7 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/DeviceOrientationControls.js"></script>
     <style>
-        @import url('https://fonts.googleapis.com/css2?family=Shrikhand&display=swap');
+        @import url('https://fonts.googleapis.com/css2?family=Nunito:wght@500;700;800&family=Shrikhand&display=swap');
 
         body, html {
             margin: 0;
@@ -360,17 +360,17 @@
         /* Start Screen Instructions Container */
         .start-instructions {
             margin-top: 24px;
-            max-width: min(90vw, 420px);
-            padding: 14px 18px;
+            max-width: min(92vw, 480px);
+            padding: 16px 20px;
             border-radius: 14px;
             background: rgba(0, 0, 0, 0.58);
             border: 1px solid rgba(255, 255, 255, 0.16);
             backdrop-filter: blur(4px);
             -webkit-backdrop-filter: blur(4px);
             text-align: center;
-            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
-            font-size: clamp(0.9rem, 3.6vw, 1.05rem);
-            line-height: 1.5;
+            font-family: 'Nunito', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            font-size: 15pt;
+            line-height: 1.45;
             color: #FFFFFF;
             text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85);
             position: relative;
@@ -380,84 +380,98 @@
             transition: opacity 0.35s ease-in-out;
         }
 
-        .start-instructions p {
-            margin: 0;
+        .start-instructions-subheader {
+            margin: 0 0 0.45em 0;
+            font-family: 'Nunito', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            font-size: 16pt;
+            font-weight: 800;
+            color: #FFFFFF;
+            letter-spacing: 0.02em;
         }
 
-        .start-instructions .start-instructions-credit {
-            margin-top: 1.5em;
+        .start-instructions p {
+            margin: 0;
+            font-family: 'Nunito', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            font-size: 15pt;
             font-weight: 500;
-            color: rgba(255, 255, 255, 0.92);
+            color: #FFFFFF;
+        }
+
+        .start-instructions p + p {
+            margin-top: 1.5em;
         }
 
         @keyframes pulse {
-            0% { border-color: rgba(116, 237, 99, 1); box-shadow: 0 0 20px rgba(116, 237, 99, 0.5); }
-            50% { border-color: rgba(116, 237, 99, 0.35); box-shadow: 0 0 10px rgba(116, 237, 99, 0.15); }
-            100% { border-color: rgba(116, 237, 99, 1); box-shadow: 0 0 20px rgba(116, 237, 99, 0.5); }
+            0%, 100% {
+                transform: scale(1);
+                opacity: 1;
+            }
+            50% {
+                transform: scale(1.04);
+                opacity: 0.78;
+            }
         }
     </style>
 </head>
 <body>
-
-    <!-- Live Camera Feed Background -->
+    <!-- Live Rear Camera Feed (Stays Black Until Start Game Is Tapped) -->
     <video id="camera-feed" autoplay playsinline muted></video>
 
-    <!-- Three.js Canvas Container -->
-    <div id="three-container" style="position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: 1; pointer-events: none;"></div>
+    <!-- 3D Three.js WebGL Overlay Canvas Container -->
+    <div id="three-container" style="position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: 5; pointer-events: none;"></div>
 
-    <!-- Full-Screen Purple AR Frame Border -->
+    <!-- Full-Screen Purple AR Frame Border (AR Browsing, Game Time & Game Over UIs) -->
     <div id="ar-frame-border"></div>
 
-    <!-- UI Overlay -->
+    <!-- AR Browsing UI: Top-Right "Hole in the Wall" Green Gradient Badge -->
+    <div id="ar-browsing-badge" class="corner-badge">
+        <div class="text-outline-wrapper browsing-title-text">
+            <span class="text-outline-bg browsing-title-bg" aria-hidden="true">Hole in<br>the Wall</span>
+            <span class="text-outline-fg">Hole in<br>the Wall</span>
+        </div>
+    </div>
+
+    <!-- Game Time UI: Top-Right "TIME LEFT..." Countdown Badge -->
+    <div id="game-time-badge" class="corner-badge">
+        <div class="time-left-label">TIME LEFT...</div>
+        <div class="text-outline-wrapper timer-num-wrapper">
+            <span id="timer-value-bg" class="text-outline-bg timer-num-bg" aria-hidden="true">45</span>
+            <span id="timer-value-fg" class="text-outline-fg timer-num-fg">45</span>
+        </div>
+    </div>
+
+    <!-- Game Time UI: Right-Side Vertical Slingshot Power Meter -->
+    <div id="vertical-power-slider">
+        <div class="v-slider-cap"></div>
+        <div class="v-slider-track-container">
+            <div class="v-slider-rail">
+                <div id="power-fill" class="v-slider-fill"></div>
+            </div>
+            <div id="target-line" class="v-slider-target-line"></div>
+        </div>
+        <div class="v-slider-cap"></div>
+    </div>
+
+    <!-- Bottom Center "Tap and Hold" Prompt & 8-Segment Pale-Green Ring -->
+    <div id="bottom-hold-area">
+        <div id="tap-hold-text" class="text-outline-wrapper">
+            <span class="text-outline-bg tap-hold-bg" aria-hidden="true">Tap and Hold</span>
+            <span class="text-outline-fg">Tap and Hold</span>
+        </div>
+        <svg id="bottom-hold-ring" viewBox="0 0 100 100" aria-hidden="true">
+            <path class="ring-segment" d="M 52.09 10.05 A 40 40 0 0 1 76.77 20.27" />
+            <path class="ring-segment" d="M 79.73 23.23 A 40 40 0 0 1 89.95 47.91" />
+            <path class="ring-segment" d="M 89.95 52.09 A 40 40 0 0 1 79.73 76.77" />
+            <path class="ring-segment" d="M 76.77 79.73 A 40 40 0 0 1 52.09 89.95" />
+            <path class="ring-segment" d="M 47.91 89.95 A 40 40 0 0 1 23.23 79.73" />
+            <path class="ring-segment" d="M 20.27 76.77 A 40 40 0 0 1 10.05 52.09" />
+            <path class="ring-segment" d="M 10.05 47.91 A 40 40 0 0 1 20.27 23.23" />
+            <path class="ring-segment" d="M 23.23 20.27 A 40 40 0 0 1 47.91 10.05" />
+        </svg>
+    </div>
+
+    <!-- Main UI Layer Overlay (First Black Screen Shows Start Game + Notes) -->
     <div id="ui-layer">
-
-        <!-- AR Browsing UI: Top-Right "Hole in the Wall" Badge -->
-        <div id="ar-browsing-badge" class="corner-badge">
-            <div class="text-outline-wrapper browsing-title-text">
-                <span class="text-outline-bg browsing-title-bg" aria-hidden="true">Hole in<br>the Wall</span>
-                <span class="text-outline-fg">Hole in<br>the Wall</span>
-            </div>
-        </div>
-
-        <!-- Game Time UI: Top-Right Countdown Badge -->
-        <div id="game-time-badge" class="corner-badge">
-            <div class="time-left-label">TIME LEFT...</div>
-            <div class="text-outline-wrapper timer-num-wrapper">
-                <span id="timer-value-bg" class="text-outline-bg timer-num-bg" aria-hidden="true">45</span>
-                <span id="timer-value-fg" class="text-outline-fg timer-num-fg">45</span>
-            </div>
-        </div>
-
-        <!-- Game Time UI: Right-Side Vertical Slingshot Power Meter -->
-        <div id="vertical-power-slider">
-            <div class="v-slider-cap"></div>
-            <div class="v-slider-track-container">
-                <div class="v-slider-rail">
-                    <div class="v-slider-fill" id="power-fill"></div>
-                </div>
-                <div class="v-slider-target-line" id="target-line"></div>
-            </div>
-            <div class="v-slider-cap"></div>
-        </div>
-
-        <!-- Bottom Center "Tap and Hold" Text & 8-Segment Green Ring -->
-        <div id="bottom-hold-area">
-            <div id="tap-hold-text" class="text-outline-wrapper">
-                <span class="text-outline-bg tap-hold-bg" aria-hidden="true">Tap and Hold</span>
-                <span class="text-outline-fg">Tap and Hold</span>
-            </div>
-            <svg id="bottom-hold-ring" viewBox="0 0 120 120" aria-hidden="true">
-                <path class="ring-segment" d="M 61.6 14.0 A 46 46 0 0 1 91.4 26.4" />
-                <path class="ring-segment" d="M 93.6 28.6 A 46 46 0 0 1 106.0 58.4" />
-                <path class="ring-segment" d="M 106.0 61.6 A 46 46 0 0 1 93.6 91.4" />
-                <path class="ring-segment" d="M 91.4 93.6 A 46 46 0 0 1 61.6 106.0" />
-                <path class="ring-segment" d="M 58.4 106.0 A 46 46 0 0 1 28.6 93.6" />
-                <path class="ring-segment" d="M 26.4 91.4 A 46 46 0 0 1 14.0 61.6" />
-                <path class="ring-segment" d="M 14.0 58.4 A 46 46 0 0 1 26.4 28.6" />
-                <path class="ring-segment" d="M 28.6 26.4 A 46 46 0 0 1 58.4 14.0" />
-            </svg>
-        </div>
-
         <!-- Center Start Button -->
         <button id="scan-btn" type="button" class="scan-button interactive-element">
             <div class="text-outline-wrapper text-3xl sm:text-4xl md:text-5xl italic tracking-wider">
@@ -468,8 +482,10 @@
 
         <!-- Start Screen Instructions -->
         <div id="start-instructions" class="start-instructions">
-            <p>Note: Please wait until green tick changes position before tapping and holding to throw the frisbee. Enjoy!</p>
+            <h2 class="start-instructions-subheader">Note</h2>
+            <p>Please wait until green tick changes position before tapping and holding to throw the frisbee. Enjoy!</p>
             <p class="start-instructions-credit">This is a prototype for the AR Banner by Makafui Morrow.</p>
+            <p class="start-instructions-distance">AR experience is best when camera is with <span style="white-space: nowrap;">5&nbsp;feet</span> of the banner.</p>
         </div>
 
         <!-- Score Popup -->
