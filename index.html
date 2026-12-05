@@ -595,6 +595,37 @@
 
         // Mobile autoplay recovery state for .wav audio assets
         let pendingAudioMode = null; // null | 'browsing' | 'gametime'
+        let audioCtx = null;
+        const audioGainNodes = new WeakMap();
+
+        // Apply Web Audio API GainNode boost (> 1.0) safely on HTTP(S) origins
+        function ensureVoiceoverBoostNode(el, gainValue) {
+            if (!el || typeof window === 'undefined') return false;
+            if (!window.location || !window.location.protocol.startsWith('http')) return false;
+            const AudioCtxClass = window.AudioContext || window.webkitAudioContext;
+            if (!AudioCtxClass) return false;
+
+            try {
+                if (!audioCtx) {
+                    audioCtx = new AudioCtxClass();
+                }
+                if (audioCtx.state === 'suspended') {
+                    audioCtx.resume().catch(() => {});
+                }
+                let gainNode = audioGainNodes.get(el);
+                if (!gainNode) {
+                    const source = audioCtx.createMediaElementSource(el);
+                    gainNode = audioCtx.createGain();
+                    source.connect(gainNode);
+                    gainNode.connect(audioCtx.destination);
+                    audioGainNodes.set(el, gainNode);
+                }
+                gainNode.gain.setValueAtTime(gainValue, audioCtx.currentTime);
+                return true;
+            } catch (e) {
+                return false;
+            }
+        }
 
         function getAudioElements() {
             return {
@@ -616,6 +647,11 @@
         }
 
         function unlockAllAudio() {
+            const { calmNarrator, gameTimeVO } = getAudioElements();
+            // Initialize and unlock Web Audio API +2% gain boost during Start Game gesture
+            ensureVoiceoverBoostNode(calmNarrator, 1.02);
+            ensureVoiceoverBoostNode(gameTimeVO, 1.02);
+
             const tracks = Object.values(getAudioElements());
             tracks.forEach((el) => {
                 if (!el) return;
@@ -655,7 +691,16 @@
             if (!el) return;
             try {
                 el.muted = false;
-                el.volume = volume;
+                // Clamp native HTMLMediaElement volume to [0, 1] and apply > 1.0 boost via Web Audio GainNode
+                el.volume = Math.max(0, Math.min(1.0, volume));
+                if (volume > 1.0) {
+                    ensureVoiceoverBoostNode(el, volume);
+                } else if (audioGainNodes.has(el) && audioCtx) {
+                    if (audioCtx.state === 'suspended') {
+                        audioCtx.resume().catch(() => {});
+                    }
+                    audioGainNodes.get(el).gain.setValueAtTime(1.0, audioCtx.currentTime);
+                }
                 el.currentTime = 0;
                 const p = el.play();
                 if (p && typeof p.catch === 'function') {
@@ -674,8 +719,8 @@
             stopAudioTrack(gameTimeScore);
             pendingAudioMode = null;
 
-            playAudioSafe(ambience, 0.55, 'browsing');
-            playAudioSafe(calmNarrator, 1.0, 'browsing');
+            playAudioSafe(ambience, 0.53, 'browsing');
+            playAudioSafe(calmNarrator, 1.02, 'browsing');
         }
 
         function playGameTimeAudio() {
@@ -692,11 +737,14 @@
                 };
             }
 
-            playAudioSafe(gameTimeVO, 1.0, 'gametime');
-            playAudioSafe(gameTimeScore, 0.45, 'gametime');
+            playAudioSafe(gameTimeVO, 1.02, 'gametime');
+            playAudioSafe(gameTimeScore, 0.43, 'gametime');
         }
 
         function retryPendingAudio() {
+            if (audioCtx && audioCtx.state === 'suspended') {
+                audioCtx.resume().catch(() => {});
+            }
             if (!pendingAudioMode) return;
             const mode = pendingAudioMode;
             pendingAudioMode = null;
@@ -955,7 +1003,7 @@
             renderer.sortObjects = true;
             renderer.outputEncoding = THREE.sRGBEncoding;
             renderer.toneMapping = THREE.ACESFilmicToneMapping;
-            renderer.toneMappingExposure = 0.88;
+            renderer.toneMappingExposure = 0.90;
             renderer.shadowMap.enabled = true;
             renderer.shadowMap.type = THREE.PCFSoftShadowMap;
             renderer.setClearColor(0x000000, 0);
@@ -963,12 +1011,12 @@
             container.innerHTML = '';
             container.appendChild(renderer.domElement);
 
-            // Balanced real-world outdoor sunlight & sky fill lighting
-            const hemiLight = new THREE.HemisphereLight(0xdcebff, 0x2a3b1e, 0.42);
+            // Low-ambient real-world outdoor lighting so cast shadows stay deep and grounded
+            const hemiLight = new THREE.HemisphereLight(0xcbe0ff, 0x111a0b, 0.18);
             hemiLight.position.set(0, 12, 0);
             scene.add(hemiLight);
 
-            const fillLight = new THREE.DirectionalLight(0xcbe8ff, 0.16);
+            const fillLight = new THREE.DirectionalLight(0xcbe8ff, 0.05);
             fillLight.position.set(-4.5, 4.0, 4.5);
             scene.add(fillLight);
 
@@ -1526,20 +1574,20 @@
 
             // --- B. INTERIOR SKYBOX, LOCAL SHADOW SUN & FIT-TO-BOX PARK DIORAMA ---
             const interiorGroup = new THREE.Group();
-
-            // Local real-world daytime sunlight anchored to worldAnchor for grounded outdoor shadows
-            const dioramaSun = new THREE.DirectionalLight(0xfff5e4, 0.92);
+            // Local real-world daytime sunlight anchored to worldAnchor for crisp, dark outdoor shadows
+            const dioramaSun = new THREE.DirectionalLight(0xfff5e4, 1.05);
             dioramaSun.position.set(0.55, 3.4, -0.25);
             dioramaSun.castShadow = true;
-            dioramaSun.shadow.mapSize.width = 1024;
-            dioramaSun.shadow.mapSize.height = 1024;
+            dioramaSun.shadow.mapSize.width = 2048;
+            dioramaSun.shadow.mapSize.height = 2048;
             dioramaSun.shadow.camera.near = 0.5;
             dioramaSun.shadow.camera.far = 6.5;
-            dioramaSun.shadow.camera.left = -1.45;
-            dioramaSun.shadow.camera.right = 1.45;
-            dioramaSun.shadow.camera.top = 1.85;
-            dioramaSun.shadow.camera.bottom = -1.45;
-            dioramaSun.shadow.bias = -0.0015;
+            dioramaSun.shadow.camera.left = -1.25;
+            dioramaSun.shadow.camera.right = 1.25;
+            dioramaSun.shadow.camera.top = 1.65;
+            dioramaSun.shadow.camera.bottom = -1.25;
+            dioramaSun.shadow.bias = -0.0008;
+            dioramaSun.shadow.normalBias = 0.015;
 
             const sunTarget = new THREE.Object3D();
             sunTarget.position.set(0, floorY, grassCenterZ);
