@@ -913,6 +913,11 @@
         const tmpVecC = new THREE.Vector3();
         const tmpQuat = new THREE.Quaternion();
         const tmpEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+        const tmpCamBaseVec = new THREE.Vector3();
+        const tmpAnchorInvQuat = new THREE.Quaternion();
+        const tmpCamWorldQuat = new THREE.Quaternion();
+        const tmpTiltQuat = new THREE.Quaternion();
+        const tmpTiltEuler = new THREE.Euler(0, 0, 0, 'XZY');
 
         // ============================================================
         // 5. THREE.JS INITIALIZATION & 3D LAKE AQUITAINE PARK DIORAMA
@@ -950,7 +955,7 @@
             renderer.sortObjects = true;
             renderer.outputEncoding = THREE.sRGBEncoding;
             renderer.toneMapping = THREE.ACESFilmicToneMapping;
-            renderer.toneMappingExposure = 1.06;
+            renderer.toneMappingExposure = 0.88;
             renderer.shadowMap.enabled = true;
             renderer.shadowMap.type = THREE.PCFSoftShadowMap;
             renderer.setClearColor(0x000000, 0);
@@ -958,12 +963,12 @@
             container.innerHTML = '';
             container.appendChild(renderer.domElement);
 
-            // Overhead daytime lighting tuned to replicate the Blender render's sunlit foliage tops & crisp tree shadows
-            const hemiLight = new THREE.HemisphereLight(0xfff4ea, 0x263a19, 0.72);
+            // Balanced real-world outdoor sunlight & sky fill lighting
+            const hemiLight = new THREE.HemisphereLight(0xdcebff, 0x2a3b1e, 0.42);
             hemiLight.position.set(0, 12, 0);
             scene.add(hemiLight);
 
-            const fillLight = new THREE.DirectionalLight(0xcbe8ff, 0.34);
+            const fillLight = new THREE.DirectionalLight(0xcbe8ff, 0.16);
             fillLight.position.set(-4.5, 4.0, 4.5);
             scene.add(fillLight);
 
@@ -1018,8 +1023,18 @@
             createScoreboardTexture(newScore);
         }
 
-        // Ready hover pose for the player's frisbee in front of the open occluder portal
-        const FRISBEE_READY_LOCAL = new THREE.Vector3(0, -0.74, 0.44);
+        // Compute worldAnchor-local position anchored at the bottom-center (base) of the live camera view
+        function getCameraBaseLocalPoint(pullFactor, outVec) {
+            if (!camera || !worldAnchor || !xrOrigin) return outVec;
+            xrOrigin.updateMatrixWorld(true);
+            const yCam = -0.33 - pullFactor * 0.04;
+            const zCam = -0.84 + pullFactor * 0.12;
+            tmpCamBaseVec.set(0, yCam, zCam);
+            camera.localToWorld(tmpCamBaseVec);
+            worldAnchor.worldToLocal(tmpCamBaseVec);
+            outVec.copy(tmpCamBaseVec);
+            return outVec;
+        }
 
         // High-detail dappled spring grass texture matching topview_2.jpg & 45-degree renders
         function createGrassTexture() {
@@ -1512,8 +1527,8 @@
             // --- B. INTERIOR SKYBOX, LOCAL SHADOW SUN & FIT-TO-BOX PARK DIORAMA ---
             const interiorGroup = new THREE.Group();
 
-            // Local overhead shadow-casting sun anchored to worldAnchor so shadows match the Blender diorama
-            const dioramaSun = new THREE.DirectionalLight(0xfff6e5, 1.48);
+            // Local real-world daytime sunlight anchored to worldAnchor for grounded outdoor shadows
+            const dioramaSun = new THREE.DirectionalLight(0xfff5e4, 0.92);
             dioramaSun.position.set(0.55, 3.4, -0.25);
             dioramaSun.castShadow = true;
             dioramaSun.shadow.mapSize.width = 1024;
@@ -2018,7 +2033,7 @@
                     child.renderOrder = 5;
                 }
             });
-            frisbeeMesh.position.copy(FRISBEE_READY_LOCAL);
+            frisbeeMesh.rotation.order = 'XZY';
             frisbeeMesh.visible = false;
             worldAnchor.add(frisbeeMesh);
         }
@@ -2494,10 +2509,9 @@
             }
             worldAnchor.visible = true;
 
-            // Show the glossy 3D frisbee ready in front of the portal
+            // Keep frisbee hidden until the user taps and holds the screen
             if (frisbeeMesh) {
-                frisbeeMesh.position.copy(FRISBEE_READY_LOCAL);
-                frisbeeMesh.visible = true;
+                frisbeeMesh.visible = false;
             }
 
             lastTrackedU = 0.5;
@@ -2647,8 +2661,7 @@
             update3DScoreboard(score);
             frisbeeActive = false;
             if (frisbeeMesh) {
-                frisbeeMesh.position.copy(FRISBEE_READY_LOCAL);
-                frisbeeMesh.visible = true;
+                frisbeeMesh.visible = false;
             }
             currentPower = 0;
             const powerFill = document.getElementById('power-fill');
@@ -2715,51 +2728,63 @@
             frisbeeWillScore = Math.abs(diff) <= HIT_TOLERANCE;
             frisbeeActive = true;
             frisbeeProgress = 0;
-            frisbeeDuration = frisbeeWillScore ? 0.88 : 0.96;
+            frisbeeDuration = frisbeeWillScore ? 0.85 : 0.92;
 
-            // Launch seamlessly from the ready/pulled-back frisbee position through the portal opening
-            if (frisbeeMesh) {
-                frisbeeStartLocal.copy(frisbeeMesh.position);
-            } else {
-                frisbeeStartLocal.copy(FRISBEE_READY_LOCAL);
-            }
+            // Launch seamlessly from the base of the live camera view through the portal opening
+            getCameraBaseLocalPoint(powerPercent / 100, frisbeeStartLocal);
 
             if (frisbeeWillScore) {
-                // Smooth hyzer arc straight through the open hole into the purple-topped basket chains
-                frisbeeControlLocal.set(-0.24, -0.06, -0.46);
+                // Smooth hyzer arc from the base of the camera view straight through the portal into the basket chains
                 frisbeeEndLocal.copy(basketTargetLocal);
+                frisbeeControlLocal.set(
+                    (frisbeeStartLocal.x + frisbeeEndLocal.x) * 0.5 - 0.16,
+                    Math.max(frisbeeStartLocal.y, frisbeeEndLocal.y) + 0.52,
+                    (frisbeeStartLocal.z + frisbeeEndLocal.z) * 0.5
+                );
             } else {
                 // Miss short or overshoot based on how far off the purple line was from the green tick (kept inside occluder box)
                 const missRatio = Math.max(-1, Math.min(1, diff / 45));
                 const sideDrift = Math.max(-0.62, Math.min(0.62, (diff >= 0 ? 0.34 : -0.32) + (Math.random() - 0.5) * 0.12));
                 const endZ = Math.max(-2.14, Math.min(-0.32, basketTargetLocal.z - missRatio * 0.68));
                 const endY = missRatio < 0 ? -0.92 : -0.74;
-                frisbeeControlLocal.set(sideDrift * 0.42, 0.04 + missRatio * 0.14, (frisbeeStartLocal.z + endZ) * 0.5);
                 frisbeeEndLocal.set(sideDrift, endY, endZ);
+                frisbeeControlLocal.set(
+                    (frisbeeStartLocal.x + endXOr(sideDrift)) * 0.5,
+                    Math.max(frisbeeStartLocal.y, endY) + 0.48 + missRatio * 0.14,
+                    (frisbeeStartLocal.z + endZ) * 0.5
+                );
             }
 
             if (frisbeeMesh) {
                 frisbeeMesh.position.copy(frisbeeStartLocal);
-                frisbeeMesh.rotation.set(0.08, 0, -0.18);
+                frisbeeMesh.rotation.order = 'XZY';
+                frisbeeMesh.rotation.set(0.14, 0, -0.18);
                 frisbeeMesh.visible = true;
             }
+        }
+
+        function endXOr(val) {
+            return val;
         }
 
         function updateFrisbeeFlight(dt, nowSec) {
             if (!frisbeeMesh) return;
 
-            // Show the ready/charging frisbee hovering smoothly in front of the portal between throws
+            // Only show the frisbee while the user is actively tapping & holding (at the base of the camera view)
             if (!frisbeeActive) {
-                if (isEnvironmentSpawned && !isGameOver) {
+                if (isCharging && isEnvironmentSpawned && isGameActive && !isGameOver) {
+                    const pullFactor = currentPower / 100;
+                    getCameraBaseLocalPoint(pullFactor, frisbeeMesh.position);
+
+                    // Align frisbee to the camera view with subtle pull-back tilt and spin
+                    worldAnchor.getWorldQuaternion(tmpAnchorInvQuat).invert();
+                    camera.getWorldQuaternion(tmpCamWorldQuat);
+                    frisbeeMesh.quaternion.copy(tmpAnchorInvQuat).multiply(tmpCamWorldQuat);
+                    tmpTiltEuler.set(0.26 + pullFactor * 0.16, nowSec * 5.0, -0.10, 'XZY');
+                    tmpTiltQuat.setFromEuler(tmpTiltEuler);
+                    frisbeeMesh.quaternion.multiply(tmpTiltQuat);
+
                     frisbeeMesh.visible = true;
-                    const pull = isCharging ? (currentPower / 100) * 0.24 : 0;
-                    const bob = isCharging ? 0 : Math.sin(nowSec * 2.6) * 0.018;
-                    frisbeeMesh.position.set(
-                        FRISBEE_READY_LOCAL.x,
-                        FRISBEE_READY_LOCAL.y + bob - pull * 0.10,
-                        FRISBEE_READY_LOCAL.z + pull
-                    );
-                    frisbeeMesh.rotation.set(0.18 + pull * 0.42, nowSec * (isCharging ? 5.0 : 0.75), -0.14);
                 } else {
                     frisbeeMesh.visible = false;
                 }
@@ -2781,6 +2806,7 @@
 
             if (frisbeeProgress >= 1) {
                 frisbeeActive = false;
+                frisbeeMesh.visible = false;
 
                 if (frisbeeWillScore && !isGameOver) {
                     score += 1;
@@ -2789,12 +2815,9 @@
                     triggerScorePopup();
                 }
 
-                // Shift green target tick to a fresh position and reset frisbee to ready pose
+                // Shift green target tick to a fresh position for the next throw
                 if (!isGameOver) {
-                    frisbeeMesh.position.copy(FRISBEE_READY_LOCAL);
                     moveGreenTargetTick();
-                } else {
-                    frisbeeMesh.visible = false;
                 }
             }
         }
@@ -2881,27 +2904,33 @@
             // Hold-to-charge & release-to-throw slingshot power meter controls
             const beginCharge = (e) => {
                 retryPendingAudio();
-                if (!isGameActive || isGameOver || frisbeeActive) return;
+                if (isCharging || !isGameActive || isGameOver || frisbeeActive) return;
                 if (e.target && e.target.closest('button, #game-over-card, #scanner-frame')) return;
 
                 isCharging = true;
                 currentPower = 0;
                 powerDirection = 1;
                 updateHoldRingProgress(0, true);
+                if (frisbeeMesh && isEnvironmentSpawned) {
+                    getCameraBaseLocalPoint(0, frisbeeMesh.position);
+                    frisbeeMesh.visible = true;
+                }
             };
 
             const releaseCharge = () => {
                 if (!isCharging) return;
                 isCharging = false;
-                const launchPower = currentPower;
+                const finalPower = currentPower;
                 currentPower = 0;
 
                 const powerFill = document.getElementById('power-fill');
                 if (powerFill) powerFill.style.height = '0%';
                 updateHoldRingProgress(0, false);
 
-                if (isGameActive && !isGameOver && !frisbeeActive) {
-                    throwFrisbee(launchPower);
+                if (isGameActive && !isGameOver && isEnvironmentSpawned && !frisbeeActive) {
+                    throwFrisbee(finalPower);
+                } else if (frisbeeMesh && !frisbeeActive) {
+                    frisbeeMesh.visible = false;
                 }
             };
 
