@@ -789,12 +789,14 @@
             }
         }
 
+        // Refined One-Euro Filter with C1-continuous cubic deadzone & spike clamping
         class OneEuroFilter {
-            constructor(minCutoff = 0.55, beta = 8.5, dCutoff = 1.0, deadband = 0.0) {
+            constructor(minCutoff = 0.22, beta = 2.6, dCutoff = 0.8, deadband = 0.0, maxStep = Infinity) {
                 this.minCutoff = minCutoff;
                 this.beta = beta;
                 this.dCutoff = dCutoff;
                 this.deadband = deadband;
+                this.maxStep = maxStep;
                 this.xFilter = new LowPassFilter(1.0);
                 this.dxFilter = new LowPassFilter(1.0);
                 this.lastTime = null;
@@ -804,7 +806,7 @@
                 return 1.0 / (1.0 + tau / Math.max(dt, 1e-4));
             }
             filter(value, timestampSec) {
-                if (this.lastTime === null) {
+                if (this.lastTime === null || !this.xFilter.initialized) {
                     this.lastTime = timestampSec;
                     this.dxFilter.filter(0, 1.0);
                     return this.xFilter.filter(value, 1.0);
@@ -812,22 +814,30 @@
                 const dt = Math.min(0.1, Math.max(timestampSec - this.lastTime, 1 / 240));
                 this.lastTime = timestampSec;
 
-                // Soft deadband suppresses sub-pixel quantization jitter when device is held still
-                let effectiveVal = value;
-                if (this.deadband > 0 && this.xFilter.initialized) {
-                    const delta = value - this.xFilter.s;
-                    const absDelta = Math.abs(delta);
-                    if (absDelta < this.deadband) {
-                        effectiveVal = this.xFilter.s + delta * (absDelta / this.deadband) * 0.25;
+                const prevOut = this.xFilter.s;
+                let delta = value - prevOut;
+
+                // Clamp single-frame noise spikes before they excite the derivative cutoff
+                if (Math.abs(delta) > this.maxStep) {
+                    delta = Math.sign(delta) * this.maxStep;
+                }
+
+                // C1-continuous cubic deadzone silences stationary tremor without snapping
+                if (this.deadband > 0) {
+                    const absD = Math.abs(delta);
+                    if (absD < this.deadband) {
+                        const r = absD / this.deadband;
+                        delta *= r * r * r * 0.25;
+                    } else {
+                        delta = Math.sign(delta) * (absD - this.deadband * 0.75);
                     }
                 }
 
-                const dValue = this.xFilter.hasLastRawValue()
-                    ? (effectiveVal - this.xFilter.lastRawValue()) / dt
-                    : 0.0;
+                const conditionedVal = prevOut + delta;
+                const dValue = (conditionedVal - prevOut) / dt;
                 const edValue = this.dxFilter.filter(dValue, this.alpha(this.dCutoff, dt));
                 const cutoff = this.minCutoff + this.beta * Math.abs(edValue);
-                return this.xFilter.filter(effectiveVal, this.alpha(cutoff, dt));
+                return this.xFilter.filter(conditionedVal, this.alpha(cutoff, dt));
             }
             reset(val = 0) {
                 this.xFilter.reset(val);
@@ -836,12 +846,13 @@
             }
         }
 
-        // Spherical One-Euro Filter for Mobile Gyroscope Quaternions (Eliminates IMU Tremor Without Lag)
+        // Spherical One-Euro Filter for Mobile Gyroscope Quaternions with Angular Deadzone & IMU-Beat Protection
         class QuatOneEuroFilter {
-            constructor(minCutoff = 1.15, beta = 3.8, dCutoff = 1.0) {
+            constructor(minCutoff = 0.35, beta = 2.4, dCutoff = 0.8, deadbandRad = 0.0024) {
                 this.minCutoff = minCutoff;
                 this.beta = beta;
                 this.dCutoff = dCutoff;
+                this.deadbandRad = deadbandRad;
                 this.speedFilter = new LowPassFilter(1.0);
                 this.filteredQ = new THREE.Quaternion();
                 this.lastRawQ = new THREE.Quaternion();
@@ -870,15 +881,32 @@
                     targetQ.set(-targetQ.x, -targetQ.y, -targetQ.z, -targetQ.w);
                 }
 
-                const dotRaw = Math.min(1.0, Math.abs(this.lastRawQ.dot(targetQ)));
-                const angularSpeed = (2.0 * Math.acos(dotRaw)) / dt;
-                this.lastRawQ.copy(targetQ);
+                // Guard against asynchronous 30Hz/60Hz/120Hz IMU duplicate samples slamming speed to zero
+                const dotLastRaw = Math.min(1.0, Math.abs(this.lastRawQ.dot(targetQ)));
+                let smoothSpeed = this.speedFilter.initialized ? this.speedFilter.s : 0;
+                if (dotLastRaw < 0.99999995) {
+                    const angularSpeed = (2.0 * Math.acos(dotLastRaw)) / dt;
+                    this.lastRawQ.copy(targetQ);
+                    smoothSpeed = this.speedFilter.filter(angularSpeed, this.alpha(this.dCutoff, dt));
+                } else {
+                    // Gently decay estimated speed between sensor ticks instead of step-dropping to 0
+                    smoothSpeed = this.speedFilter.filter(smoothSpeed * 0.72, this.alpha(this.dCutoff, dt));
+                }
 
-                const smoothSpeed = this.speedFilter.filter(angularSpeed, this.alpha(this.dCutoff, dt));
+                // Measure residual angular error from filtered pose to incoming sensor pose
+                const dotErr = Math.min(1.0, Math.abs(this.filteredQ.dot(targetQ)));
+                const errAngle = 2.0 * Math.acos(dotErr);
+
                 const cutoff = this.minCutoff + this.beta * smoothSpeed;
-                const a = this.alpha(cutoff, dt);
+                let a = this.alpha(cutoff, dt);
 
-                this.filteredQ.slerp(targetQ, a);
+                // Smooth cubic angular deadzone eliminates stationary hand tremor
+                if (this.deadbandRad > 0 && errAngle < this.deadbandRad) {
+                    const r = errAngle / this.deadbandRad;
+                    a *= r * r * r * 0.25;
+                }
+
+                this.filteredQ.slerp(targetQ, Math.min(1.0, Math.max(0.0, a)));
                 this.filteredQ.normalize();
                 return this.filteredQ;
             }
@@ -908,23 +936,34 @@
         let manualYaw = 0;
         let manualPitch = 0;
 
-        // 3D Diorama Interactive Objects
+        // 3D Diorama Interactive Objects & Dynamic Scannable-Image Dimensions
+        let dioramaRootGroup = null;
+        let dioramaSunRef = null;
         let basketGroup = null;
         let basketChainsGroup = null;
-        let basketTargetLocal = new THREE.Vector3(-0.204, -0.655, -1.438);
+        let basketTargetLocal = new THREE.Vector3(-0.204, -0.52, -0.92);
         let frisbeeMesh = null;
         let scoreCanvas = null;
         let scoreCtx = null;
         let scoreTexture = null;
         let cloudsGroup = null;
 
+        // Tracked dimensions of the scannable image so the occluder box & 3D diorama match 1:1
+        let scannableImageAspect = 1.0; // Natural width / height of Scannable_Reticle.png (defaults to 1:1 square)
+        let builtBoxAspect = 1.0;
+        let builtBoxW = 1.60;
+        let builtBoxH = 1.60;
+        let builtBoxDepth = 1.68;
+        let builtFloorY = -0.66;
+        let detectedReticleRadiusPx = 0; // Measured outer radius of scannable image in tracker pixels
+        let detectedReticleFrames = 0;
+
         // ============================================================
         // 4. REAL-TIME ZNCC VISUAL TEMPLATE TRACKER STATE
         // ============================================================
-        const TRACK_W = 160;
-        const TRACK_H = 120;
-        const TEMPLATE_HALF = 11; // 23x23 circularly-masked ZNCC patch
-        const TEMPLATE_SIZE = TEMPLATE_HALF * 2 + 1;
+        const TRACK_W = 192;
+        const TRACK_H = 144;
+        let activeTemplateHalf = 14; // Dynamically matched to the scannable image radius at spawn
 
         const trackerCanvas = document.createElement('canvas');
         trackerCanvas.width = TRACK_W;
@@ -945,15 +984,20 @@
         let lastTrackedScale = 1.0;
         let isVisualLocked = false;
         let missedVisualFrames = 0;
+        let pendingOutlierCount = 0;
 
-        // Refined One-Euro Filters: low stationary minCutoff kills jitter, high velocity beta prevents lag
-        const uEuroFilter = new OneEuroFilter(0.55, 8.5, 1.0, 0.0012);
-        const vEuroFilter = new OneEuroFilter(0.55, 8.5, 1.0, 0.0012);
-        const scaleEuroFilter = new OneEuroFilter(0.22, 1.8, 1.0, 0.008);
-        const camPosXEuro = new OneEuroFilter(0.95, 6.2, 1.0, 0.0015);
-        const camPosYEuro = new OneEuroFilter(0.95, 6.2, 1.0, 0.0015);
-        const camPosZEuro = new OneEuroFilter(0.45, 3.5, 1.0, 0.004);
-        const camQuatEuro = new QuatOneEuroFilter(1.15, 3.8, 1.0);
+        // Decoupled world-space cameraOffset target prevents 30Hz video vs 60Hz gyro sawtooth jitter
+        const targetCameraOffsetPos = new THREE.Vector3();
+        let hasCameraOffsetTarget = false;
+
+        // Tuned One-Euro Filters: deep stationary deadzones kill jitter, adaptive beta keeps panning crisp
+        const uEuroFilter = new OneEuroFilter(0.18, 2.8, 0.8, 0.0026, 0.08);
+        const vEuroFilter = new OneEuroFilter(0.18, 2.8, 0.8, 0.0026, 0.08);
+        const scaleEuroFilter = new OneEuroFilter(0.08, 0.65, 0.5, 0.018, 0.035);
+        const camPosXEuro = new OneEuroFilter(0.32, 3.2, 0.8, 0.004, 0.25);
+        const camPosYEuro = new OneEuroFilter(0.32, 3.2, 0.8, 0.004, 0.25);
+        const camPosZEuro = new OneEuroFilter(0.16, 1.4, 0.6, 0.009, 0.18);
+        const camQuatEuro = new QuatOneEuroFilter(0.35, 2.4, 0.8, 0.0024);
 
         // Scratch vectors to avoid per-frame GC allocations
         const tmpVecA = new THREE.Vector3();
@@ -1020,7 +1064,8 @@
             fillLight.position.set(-4.5, 4.0, 4.5);
             scene.add(fillLight);
 
-            buildHoleInTheWallEnvironment();
+            syncScannableImageAspect();
+            buildHoleInTheWallEnvironment(scannableImageAspect);
             buildFrisbee();
 
             window.addEventListener('resize', () => {
@@ -1028,7 +1073,45 @@
                 camera.aspect = window.innerWidth / Math.max(window.innerHeight, 1);
                 camera.updateProjectionMatrix();
                 renderer.setSize(window.innerWidth, window.innerHeight);
+                updateScannerFrameAspect();
             });
+        }
+
+        // Read intrinsic width/height aspect ratio of Scannable_Reticle.png and align the scanner frame
+        function updateScannerFrameAspect() {
+            const frame = document.getElementById('scanner-frame');
+            if (!frame) return;
+            const maxDim = Math.min(230, Math.round(Math.min(window.innerWidth, window.innerHeight) * 0.58));
+            let w = maxDim;
+            let h = maxDim;
+            if (scannableImageAspect >= 1.0) {
+                h = Math.round(maxDim / scannableImageAspect);
+            } else {
+                w = Math.round(maxDim * scannableImageAspect);
+            }
+            frame.style.width = w + 'px';
+            frame.style.height = h + 'px';
+        }
+
+        function syncScannableImageAspect() {
+            const img = document.getElementById('reticle-ref-img');
+            const applyFromImg = () => {
+                if (img && img.naturalWidth > 0 && img.naturalHeight > 0) {
+                    const ratio = img.naturalWidth / img.naturalHeight;
+                    if (isFinite(ratio) && ratio > 0.35 && ratio < 2.8) {
+                        scannableImageAspect = ratio;
+                        updateScannerFrameAspect();
+                    }
+                }
+            };
+            if (img) {
+                if (img.complete && img.naturalWidth > 0) {
+                    applyFromImg();
+                } else {
+                    img.addEventListener('load', applyFromImg, { once: true });
+                }
+            }
+            updateScannerFrameAspect();
         }
 
         function createScoreboardTexture(val) {
@@ -1468,26 +1551,40 @@
             return group;
         }
 
-        // Build recessed 3D park environment sized to completely fill & fit cleanly inside the borderless AR occluder box
-        function buildHoleInTheWallEnvironment() {
-            // Exact occluder box cavity dimensions matched 1:1 to the open portal window
-            const boxW = 1.56;
-            const boxH = 2.56;
-            const boxDepth = 2.32;
+        // Build recessed 3D park environment & borderless occluder box proportioned to the scannable image aspect ratio
+        function buildHoleInTheWallEnvironment(targetAspect = 1.0) {
+            // Clear any previous diorama build when rebuilding to match a loaded scannable image aspect ratio
+            if (dioramaRootGroup && worldAnchor) {
+                worldAnchor.remove(dioramaRootGroup);
+            }
+            dioramaRootGroup = new THREE.Group();
+
+            // Match occluder box front opening aspect ratio 1:1 to the scannable image
+            const clampedAspect = Math.max(0.55, Math.min(2.1, targetAspect || 1.0));
+            builtBoxAspect = clampedAspect;
+            const boxH = 1.60;
+            const boxW = boxH * clampedAspect;
+            const boxDepth = Math.max(1.45, Math.min(2.15, Math.max(boxW, boxH) * 1.06));
+            builtBoxW = boxW;
+            builtBoxH = boxH;
+            builtBoxDepth = boxDepth;
+
             const portalW = boxW;
             const portalH = boxH;
             const boxCenterY = 0.0;
-            const boxBottomY = boxCenterY - boxH * 0.5; // -1.28
-            const boxBackZ = -boxDepth;                 // -2.32
-            const shellOffset = 0.04;                   // Outward offset from interior cavity to prevent Z-fighting
+            const boxBottomY = boxCenterY - boxH * 0.5;
+            const boxTopY = boxCenterY + boxH * 0.5;
+            const boxBackZ = -boxDepth;
+            const shellOffset = 0.035; // Outward offset from interior cavity to prevent Z-fighting
 
-            // Diorama unit scale (W) calibrated so the grass fills wall-to-wall & trees/props reach full box height cleanly
-            const W = 1.32;
-            const floorY = -1.00;
-            const grassW = boxW;           // 1.56 (fills entire occluder box width wall-to-wall)
-            const grassFrontZ = -0.18;     // Main lawn front edge meeting scoreboard back lip
-            const grassBackZ = boxBackZ;   // -2.32 (fills cleanly to back wall of occluder box)
-            const grassD = grassFrontZ - grassBackZ; // 2.14 (~1.62 * W, preserving Blender depth proportions)
+            // Uniform diorama unit scale (W) so all 3 trees & props fill the box cleanly without distortion or clipping
+            const floorY = boxBottomY + boxH * 0.105;
+            builtFloorY = floorY;
+            const W = Math.min((boxTopY - floorY) / 1.70, boxW / 1.18);
+            const grassW = boxW;
+            const grassFrontZ = -Math.min(0.14, boxDepth * 0.085);
+            const grassBackZ = boxBackZ;
+            const grassD = grassFrontZ - grassBackZ;
             const grassCenterZ = (grassFrontZ + grassBackZ) * 0.5;
 
             // --- A. BORDERLESS OPEN-FRONT ANTI-Z-FIGHTING AR OCCLUDER BOX ---
@@ -1570,24 +1667,25 @@
             backShell.renderOrder = -10;
             occluderGroup.add(backShell);
 
-            worldAnchor.add(occluderGroup);
+            dioramaRootGroup.add(occluderGroup);
 
             // --- B. INTERIOR SKYBOX, LOCAL SHADOW SUN & FIT-TO-BOX PARK DIORAMA ---
             const interiorGroup = new THREE.Group();
             // Local real-world daytime sunlight anchored to worldAnchor for crisp, dark outdoor shadows
             const dioramaSun = new THREE.DirectionalLight(0xfff5e4, 1.05);
-            dioramaSun.position.set(0.55, 3.4, -0.25);
+            dioramaSun.position.set(0.45 * boxW, 2.2 * boxH, -0.15 * boxDepth);
             dioramaSun.castShadow = true;
             dioramaSun.shadow.mapSize.width = 2048;
             dioramaSun.shadow.mapSize.height = 2048;
-            dioramaSun.shadow.camera.near = 0.5;
+            dioramaSun.shadow.camera.near = 0.25;
             dioramaSun.shadow.camera.far = 6.5;
-            dioramaSun.shadow.camera.left = -1.25;
-            dioramaSun.shadow.camera.right = 1.25;
-            dioramaSun.shadow.camera.top = 1.65;
-            dioramaSun.shadow.camera.bottom = -1.25;
+            dioramaSun.shadow.camera.left = -1.2;
+            dioramaSun.shadow.camera.right = 1.2;
+            dioramaSun.shadow.camera.top = 1.4;
+            dioramaSun.shadow.camera.bottom = -1.2;
             dioramaSun.shadow.bias = -0.0008;
             dioramaSun.shadow.normalBias = 0.015;
+            dioramaSunRef = dioramaSun;
 
             const sunTarget = new THREE.Object3D();
             sunTarget.position.set(0, floorY, grassCenterZ);
@@ -1622,9 +1720,9 @@
             cloudsGroup = new THREE.Group();
             const cloudMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
             const cloudConfigs = [
-                [-0.42, 1.06, -2.06, 0.42],
-                [0.44,  1.12, -2.14, 0.46],
-                [0.02,  1.00, -2.18, 0.36]
+                [-0.27 * boxW, boxTopY - 0.16 * boxH, boxBackZ + 0.16, 0.30],
+                [0.28 * boxW,  boxTopY - 0.13 * boxH, boxBackZ + 0.12, 0.34],
+                [0.01 * boxW,  boxTopY - 0.19 * boxH, boxBackZ + 0.10, 0.26]
             ];
             cloudConfigs.forEach(([cx, cy, cz, s]) => {
                 const c = new THREE.Group();
@@ -1641,12 +1739,11 @@
 
             // 1. Full-Fit Textured Grass Slab & Solid Turf Base Filling Bottom of Occluder Box (Wall-to-Wall & Floor-Flush)
             const grassTex = createGrassTexture();
-            const grassThickness = floorY - boxBottomY; // 0.28 (solid base straight down to bottom of occluder box)
+            const grassThickness = floorY - boxBottomY;
             const grassTopMat = new THREE.MeshStandardMaterial({ map: grassTex, roughness: 0.94 });
             const grassEdgeMat = new THREE.MeshStandardMaterial({ color: 0x355f1e, roughness: 0.95 });
             const grassBackTrimMat = new THREE.MeshStandardMaterial({ color: 0xdfe8d2, roughness: 0.88 });
 
-            // Main lawn block spanning full width (boxW) from scoreboard seam (-0.18) to back wall (-2.32)
             const grassSlab = new THREE.Mesh(
                 new THREE.BoxGeometry(grassW, grassThickness, grassD),
                 [grassEdgeMat, grassEdgeMat, grassTopMat, grassEdgeMat, grassEdgeMat, grassBackTrimMat]
@@ -1655,11 +1752,11 @@
             grassSlab.receiveShadow = true;
             interiorGroup.add(grassSlab);
 
-            // Front-right lawn extension filling cleanly up to the portal opening (z = -0.005) beside the scoreboard
-            const sbW = 0.74;
-            const sbRightX = -boxW * 0.5 + sbW + 0.01; // -0.03
-            const frontExtW = boxW * 0.5 - sbRightX;   // 0.81
-            const frontExtD = Math.abs(grassFrontZ) - 0.005;
+            // Front-right lawn extension filling cleanly up to the portal opening beside the scoreboard
+            const sbW = Math.min(0.46 * boxW, 0.74);
+            const sbRightX = -boxW * 0.5 + sbW + 0.008;
+            const frontExtW = boxW * 0.5 - sbRightX;
+            const frontExtD = Math.abs(grassFrontZ) - 0.004;
             const frontRightGrass = new THREE.Mesh(
                 new THREE.BoxGeometry(frontExtW, grassThickness, frontExtD),
                 [grassEdgeMat, grassEdgeMat, grassTopMat, grassEdgeMat, grassEdgeMat, grassEdgeMat]
@@ -1667,17 +1764,17 @@
             frontRightGrass.position.set(
                 sbRightX + frontExtW * 0.5,
                 boxBottomY + grassThickness * 0.5,
-                -0.005 - frontExtD * 0.5
+                -0.004 - frontExtD * 0.5
             );
             frontRightGrass.receiveShadow = true;
             interiorGroup.add(frontRightGrass);
 
             // Crisp pale-white back border strip along the rear edge matching backview_2.jpg & topview_2.jpg
             const backBorderStrip = new THREE.Mesh(
-                new THREE.BoxGeometry(grassW, 0.048, 0.034),
+                new THREE.BoxGeometry(grassW, 0.036, 0.028),
                 grassBackTrimMat
             );
-            backBorderStrip.position.set(0, floorY - 0.022, grassBackZ + 0.018);
+            backBorderStrip.position.set(0, floorY - 0.017, grassBackZ + 0.015);
             backBorderStrip.receiveShadow = true;
             interiorGroup.add(backBorderStrip);
 
@@ -1705,7 +1802,7 @@
                 new THREE.Vector3(boxW * 0.5 - 0.005,  floorY, zAt(0.51))
             ];
             const pathCurve = new THREE.CatmullRomCurve3(pathPoints);
-            const footpathMesh = createCurvedFootpath(pathCurve, pathHalfW, 0.016, pathTopMat, pathSideMat);
+            const footpathMesh = createCurvedFootpath(pathCurve, pathHalfW, 0.013, pathTopMat, pathSideMat);
             interiorGroup.add(footpathMesh);
 
             // Populate 3D fuzzy grass tufts across the entire lawn (excluding footpath & scoreboard pocket)
@@ -1725,13 +1822,12 @@
 
             const canopySpecs = [];
 
-            // --- TREE 1: Tallest Hero Tree (Reaches Cleanly Near Top of Occluder Box Without Clipping) ---
-            const t1X = -0.24 * boxW;
+            // --- TREE 1: Tallest Hero Tree ---
+            const t1X = -0.22 * boxW;
             const t1Z = zAt(0.79);
             const tree1 = new THREE.Group();
             tree1.position.set(t1X, floorY, t1Z);
 
-            // Main tall curved trunk rising to the left-highest crown
             tree1.add(createOrganicLimbMesh([
                 new THREE.Vector3(0.0,        0.0,       0.0),
                 new THREE.Vector3(-0.012 * W, 0.42 * W,  0.006 * W),
@@ -1740,7 +1836,6 @@
                 new THREE.Vector3(-0.054 * W, 1.44 * W, -0.030 * W)
             ], 0.065 * W, 0.026 * W, 22, 12, 0.030 * W, oliveTrunkMat));
 
-            // Dramatic upper Y-fork sweeping right then curving steeply up to the second high crown
             tree1.add(createOrganicLimbMesh([
                 new THREE.Vector3(-0.024 * W, 0.98 * W, -0.012 * W),
                 new THREE.Vector3(0.115 * W,  1.12 * W,  0.032 * W),
@@ -1748,7 +1843,6 @@
                 new THREE.Vector3(0.215 * W,  1.38 * W,  0.072 * W)
             ], 0.044 * W, 0.023 * W, 16, 10, 0.0, oliveTrunkMat));
 
-            // Prominent lower forward-sweeping arm
             tree1.add(createOrganicLimbMesh([
                 new THREE.Vector3(-0.006 * W, 0.45 * W, 0.012 * W),
                 new THREE.Vector3(0.024 * W,  0.56 * W, 0.22 * W),
@@ -1758,7 +1852,7 @@
 
             interiorGroup.add(tree1);
 
-            // Tree 1 pure-leaf canopy clusters (increased density, zero inner spheres)
+            // Tree 1 pure-leaf canopy clusters
             canopySpecs.push(
                 { pos: new THREE.Vector3(t1X - 0.060 * W, floorY + 1.46 * W, t1Z - 0.020 * W), rx: 0.205 * W, ry: 0.190 * W, rz: 0.200 * W, count: 310, leafScale: 0.058 * W },
                 { pos: new THREE.Vector3(t1X + 0.215 * W, floorY + 1.37 * W, t1Z + 0.075 * W), rx: 0.195 * W, ry: 0.185 * W, rz: 0.195 * W, count: 280, leafScale: 0.056 * W },
@@ -1816,8 +1910,8 @@
                 { pos: new THREE.Vector3(t2X + 0.275 * W, floorY + 0.89 * W, t2Z - 0.100 * W), rx: 0.190 * W, ry: 0.175 * W, rz: 0.185 * W, count: 255, leafScale: 0.054 * W }
             );
 
-            // --- TREE 3: Slender Delicate Sapling Tree (Back-Right, Fitted Inside Right Occluder Wall) ---
-            const t3X = 0.30 * boxW;
+            // --- TREE 3: Slender Delicate Sapling Tree ---
+            const t3X = 0.28 * boxW;
             const t3Z = zAt(0.72);
             const tree3 = new THREE.Group();
             tree3.position.set(t3X, floorY, t3Z);
@@ -1853,7 +1947,7 @@
             // Build all 12 foliage clusters across the 3 trees purely out of leaves in one instanced draw call
             buildBatchedFoliageCanopies(canopySpecs, interiorGroup);
 
-            // 4. Tall Dark Reddish-Brown Square Park Lamp Post (Rotated Diagonally Along Footpath)
+            // 4. Tall Dark Reddish-Brown Square Park Lamp Post
             const lampGroup = new THREE.Group();
             const lampPostMat = new THREE.MeshStandardMaterial({
                 color: 0x3b0f0b,
@@ -1945,15 +2039,14 @@
             const trayMat = new THREE.MeshStandardMaterial({ color: 0x8992a0, metalness: 0.62, roughness: 0.36 });
             const chainMat = new THREE.MeshStandardMaterial({ color: 0xe6edf4, metalness: 0.85, roughness: 0.22 });
 
-            const bH = 0.21 * W;
-            const bR = 0.062 * W;
+            const bH = 0.22 * W;
+            const bR = 0.065 * W;
             const baseDisk = new THREE.Mesh(new THREE.CylinderGeometry(bR * 0.62, bR * 0.72, 0.010 * W, 16), poleMat);
             baseDisk.position.y = 0.005 * W;
             const centerPole = new THREE.Mesh(new THREE.CylinderGeometry(0.0065 * W, 0.0065 * W, bH, 12), poleMat);
             centerPole.position.y = bH * 0.5;
             centerPole.castShadow = true;
 
-            // Open Catching Tray
             const trayBottom = new THREE.Mesh(new THREE.CylinderGeometry(bR * 0.94, bR * 0.68, 0.008 * W, 18), trayMat);
             trayBottom.position.y = bH * 0.38;
             trayBottom.castShadow = true;
@@ -1968,7 +2061,6 @@
                 basketGroup.add(spoke);
             }
 
-            // Iconic Violet-Purple Top Band & Cap
             const topBand = new THREE.Mesh(new THREE.CylinderGeometry(bR, bR, bH * 0.105, 20, 1, true), purpleBandMat);
             topBand.position.y = bH * 0.95;
             topBand.castShadow = true;
@@ -1976,7 +2068,6 @@
             topCap.position.y = bH * 1.00;
             topCap.castShadow = true;
 
-            // Hanging Chains (animated when hit by frisbee)
             basketChainsGroup = new THREE.Group();
             basketChainsGroup.position.y = bH * 0.91;
             const chainLen = bH * 0.42;
@@ -1996,44 +2087,42 @@
             basketGroup.position.set(basketX, floorY, basketZ);
             interiorGroup.add(basketGroup);
 
-            // Sync scoring target point to the purple-topped basket's chains
             basketTargetLocal.set(basketX, floorY + bH * 0.72, basketZ);
 
-            // 7. Front-Left Magenta-Plum Scoreboard Block with Pale Pink Top (Fitted Snugly Inside Front-Left of Occluder Box)
+            // 7. Front-Left Magenta-Plum Scoreboard Block with Pale Pink Top
             const scoreboardGroup = new THREE.Group();
-            const sbTex = createScoreboardTexture(0);
+            const sbTex = createScoreboardTexture(score);
 
             const purpleSideMat = new THREE.MeshStandardMaterial({ color: 0x62124b, roughness: 0.40 });
             const pinkTopMat = new THREE.MeshStandardMaterial({ color: 0xfad3ed, roughness: 0.30 });
             const frontFaceMat = new THREE.MeshStandardMaterial({ map: sbTex, roughness: 0.34 });
 
             const scoreBoxMaterials = [
-                purpleSideMat, // +X
-                purpleSideMat, // -X
-                pinkTopMat,    // +Y (Pale Pink Top)
-                purpleSideMat, // -Y
-                frontFaceMat,  // +Z (Front Score Readout)
-                purpleSideMat  // -Z
+                purpleSideMat,
+                purpleSideMat,
+                pinkTopMat,
+                purpleSideMat,
+                frontFaceMat,
+                purpleSideMat
             ];
 
-            const sbH = floorY - boxBottomY + 0.015; // 0.295 (flush from occluder floor up to lawn surface)
-            const sbD = Math.abs(grassFrontZ) - 0.03; // 0.15 (sits cleanly inside front portal plane z = -0.025)
+            const sbH = floorY - boxBottomY + 0.012;
+            const sbD = Math.max(0.07, Math.abs(grassFrontZ) - 0.022);
             const scoreBox = new THREE.Mesh(new THREE.BoxGeometry(sbW, sbH, sbD), scoreBoxMaterials);
             scoreBox.castShadow = true;
             scoreBox.receiveShadow = true;
             scoreboardGroup.add(scoreBox);
 
-            // Subtle purple back-lip trim along the grass seam matching topview_2.jpg
             const backLip = new THREE.Mesh(
-                new THREE.BoxGeometry(sbW, 0.022, 0.044),
+                new THREE.BoxGeometry(sbW, 0.018, 0.032),
                 new THREE.MeshStandardMaterial({ color: 0x7a2a75, roughness: 0.45 })
             );
-            backLip.position.set(0, sbH * 0.5 - 0.008, -sbD * 0.38);
+            backLip.position.set(0, sbH * 0.5 - 0.006, -sbD * 0.38);
             scoreboardGroup.add(backLip);
 
             scoreboardGroup.position.set(
-                -boxW * 0.5 + sbW * 0.5 + 0.008,
-                boxBottomY + sbH * 0.5 + 0.005,
+                -boxW * 0.5 + sbW * 0.5 + 0.006,
+                boxBottomY + sbH * 0.5 + 0.004,
                 grassFrontZ + sbD * 0.5
             );
             interiorGroup.add(scoreboardGroup);
@@ -2045,7 +2134,8 @@
                 }
             });
 
-            worldAnchor.add(interiorGroup);
+            dioramaRootGroup.add(interiorGroup);
+            worldAnchor.add(dioramaRootGroup);
         }
 
         // Build Glossy 3D Frisbee Disc (Proportioned to the Blender-scale Disc Golf Basket)
@@ -2120,111 +2210,105 @@
                 cameraReady = true;
                 return true;
             } catch (err) {
-                console.warn('Camera access error:', err);
-                showStatusToast('Camera access declined or unavailable. Tap the green frame to enter AR view.', 4500);
+                console.warn('Camera access fallback:', err);
+                showStatusToast('Camera permission denied or unavailable. Tap the green frame to preview AR.', 4500);
                 return false;
             }
         }
 
         function initOrientationTracking() {
-            const onOrientation = (e) => {
-                // Ignore dummy all-zero orientation events emitted by some desktop browsers
-                const mag = Math.abs(e.alpha || 0) + Math.abs(e.beta || 0) + Math.abs(e.gamma || 0);
-                if (e.alpha !== null && e.beta !== null && e.gamma !== null && mag > 0.001) {
+            if (typeof THREE.DeviceOrientationControls !== 'function') return;
+            if (!deviceControls && camera) {
+                deviceControls = new THREE.DeviceOrientationControls(camera);
+            }
+            const onFirstOrientation = (evt) => {
+                if (
+                    evt &&
+                    evt.alpha !== null &&
+                    evt.beta !== null &&
+                    evt.gamma !== null &&
+                    (Math.abs(evt.alpha) > 0.01 || Math.abs(evt.beta) > 0.01 || Math.abs(evt.gamma) > 0.01)
+                ) {
                     hasDeviceOrientation = true;
-                    window.removeEventListener('deviceorientation', onOrientation);
+                    window.removeEventListener('deviceorientation', onFirstOrientation);
                 }
             };
-            window.addEventListener('deviceorientation', onOrientation);
-
-            if (typeof THREE.DeviceOrientationControls === 'function') {
-                try {
-                    deviceControls = new THREE.DeviceOrientationControls(camera);
-                    deviceControls.connect();
-                } catch (err) {
-                    console.warn('DeviceOrientationControls init skipped:', err);
-                }
-            }
+            window.addEventListener('deviceorientation', onFirstOrientation, true);
         }
 
-        // Extract current camera frame into grayscale buffer
-        function grabGrayscaleVideoFrame() {
-            const video = document.getElementById('camera-feed');
-            if (!cameraReady || !video || video.readyState < 2 || video.videoWidth === 0) return false;
-            if (video.currentTime === lastVideoTime) return false;
-            lastVideoTime = video.currentTime;
-
-            trackerCtx.drawImage(video, 0, 0, TRACK_W, TRACK_H);
-            const imgData = trackerCtx.getImageData(0, 0, TRACK_W, TRACK_H).data;
-            for (let i = 0, p = 0; i < grayFrame.length; i++, p += 4) {
-                grayFrame[i] = 0.299 * imgData[p] + 0.587 * imgData[p + 1] + 0.114 * imgData[p + 2];
-            }
-            return true;
-        }
-
-        // Convert video normalized coordinates (u, v) to viewport NDC accounting for object-fit: cover
+        // Map video-frame UV [0..1] to screen NDC [-1..1] accounting for object-fit: cover cropping
         function videoUVToScreenNDC(u, v) {
             const video = document.getElementById('camera-feed');
-            const vw = (video && video.videoWidth) ? video.videoWidth : window.innerWidth;
-            const vh = (video && video.videoHeight) ? video.videoHeight : window.innerHeight;
-            const sw = window.innerWidth;
-            const sh = window.innerHeight;
-
-            const videoAspect = vw / Math.max(vh, 1);
-            const screenAspect = sw / Math.max(sh, 1);
+            const vW = (video && video.videoWidth) || TRACK_W;
+            const vH = (video && video.videoHeight) || TRACK_H;
+            const sW = Math.max(window.innerWidth, 1);
+            const sH = Math.max(window.innerHeight, 1);
+            const vAsp = vW / vH;
+            const sAsp = sW / sH;
 
             let sx = u;
             let sy = v;
-            if (videoAspect > screenAspect) {
-                const visibleRatio = screenAspect / videoAspect;
-                const cropX = (1 - visibleRatio) * 0.5;
-                sx = (u - cropX) / visibleRatio;
+            if (vAsp > sAsp) {
+                sx = 0.5 + (u - 0.5) * (vAsp / sAsp);
             } else {
-                const visibleRatio = videoAspect / screenAspect;
-                const cropY = (1 - visibleRatio) * 0.5;
-                sy = (v - cropY) / visibleRatio;
+                sy = 0.5 + (v - 0.5) * (sAsp / vAsp);
             }
-
             return {
                 ndcX: sx * 2 - 1,
-                ndcY: -(sy * 2 - 1)
+                ndcY: 1 - sy * 2
             };
         }
 
-        // Convert screen NDC back to video normalized coordinates (u, v) for gyro prediction
+        // Inverse mapping from screen NDC [-1..1] back to video-frame UV [0..1]
         function screenNDCToVideoUV(ndcX, ndcY) {
             const video = document.getElementById('camera-feed');
-            const vw = (video && video.videoWidth) ? video.videoWidth : window.innerWidth;
-            const vh = (video && video.videoHeight) ? video.videoHeight : window.innerHeight;
-            const sw = window.innerWidth;
-            const sh = window.innerHeight;
+            const vW = (video && video.videoWidth) || TRACK_W;
+            const vH = (video && video.videoHeight) || TRACK_H;
+            const sW = Math.max(window.innerWidth, 1);
+            const sH = Math.max(window.innerHeight, 1);
+            const vAsp = vW / vH;
+            const sAsp = sW / sH;
 
             const sx = (ndcX + 1) * 0.5;
             const sy = (1 - ndcY) * 0.5;
-
-            const videoAspect = vw / Math.max(vh, 1);
-            const screenAspect = sw / Math.max(sh, 1);
-
             let u = sx;
             let v = sy;
-            if (videoAspect > screenAspect) {
-                const visibleRatio = screenAspect / videoAspect;
-                const cropX = (1 - visibleRatio) * 0.5;
-                u = cropX + sx * visibleRatio;
+            if (vAsp > sAsp) {
+                u = 0.5 + (sx - 0.5) * (sAsp / vAsp);
             } else {
-                const visibleRatio = videoAspect / screenAspect;
-                const cropY = (1 - visibleRatio) * 0.5;
-                v = cropY + sy * visibleRatio;
+                v = 0.5 + (sy - 0.5) * (vAsp / sAsp);
             }
             return { u, v };
         }
 
-        // Check center scan region for high-contrast circular reticle target
+        function grabGrayscaleVideoFrame() {
+            const video = document.getElementById('camera-feed');
+            if (!video || video.readyState < 2 || video.videoWidth === 0 || video.videoHeight === 0) {
+                return false;
+            }
+            if (video.currentTime === lastVideoTime) {
+                return false;
+            }
+            lastVideoTime = video.currentTime;
+
+            try {
+                trackerCtx.drawImage(video, 0, 0, TRACK_W, TRACK_H);
+                const imgData = trackerCtx.getImageData(0, 0, TRACK_W, TRACK_H).data;
+                for (let i = 0, p = 0; i < grayFrame.length; i++, p += 4) {
+                    grayFrame[i] = 0.299 * imgData[p] + 0.587 * imgData[p + 1] + 0.114 * imgData[p + 2];
+                }
+                return true;
+            } catch (e) {
+                return false;
+            }
+        }
+
+        // Check center scan region for high-contrast circular reticle target & measure its radius in tracker pixels
         function detectReticleInVideoFrame() {
             const cx = Math.floor(TRACK_W * 0.5);
             const cy = Math.floor(TRACK_H * 0.5);
-            const rInner = 10;
-            const rOuter = 20;
+            const rInner = Math.round(TRACK_H * 0.085);
+            const rOuter = Math.round(TRACK_H * 0.175);
 
             let innerSum = 0;
             let innerCount = 0;
@@ -2259,7 +2343,46 @@
             const ringContrast = outerAvg - innerAvg;
             const innerDetail = maxVal - minVal;
 
-            return (ringContrast > 24 && innerDetail > 32) || (Math.abs(ringContrast) > 34 && innerDetail > 48);
+            const detected = (ringContrast > 24 && innerDetail > 32) || (Math.abs(ringContrast) > 34 && innerDetail > 48);
+            if (detected) {
+                // Estimate outer radius of the scannable image by scanning radial gradient peaks in 8 directions
+                const maxScanR = Math.min(Math.floor(TRACK_H * 0.42), Math.floor(TRACK_W * 0.42));
+                const minScanR = Math.max(8, Math.round(TRACK_H * 0.07));
+                const dirs = [
+                    [1, 0], [-1, 0], [0, 1], [0, -1],
+                    [0.707, 0.707], [-0.707, 0.707], [0.707, -0.707], [-0.707, -0.707]
+                ];
+                let rSum = 0;
+                let rCount = 0;
+                for (let d = 0; d < dirs.length; d++) {
+                    const [dx, dy] = dirs[d];
+                    let peakGrad = 0;
+                    let peakR = 0;
+                    for (let r = minScanR; r < maxScanR; r++) {
+                        const lIn = sampleGrayBilinear(cx + dx * (r - 1.5), cy + dy * (r - 1.5));
+                        const lOut = sampleGrayBilinear(cx + dx * (r + 1.5), cy + dy * (r + 1.5));
+                        if (lIn < 0 || lOut < 0) break;
+                        const grad = Math.abs(lOut - lIn);
+                        if (grad > peakGrad) {
+                            peakGrad = grad;
+                            peakR = r;
+                        }
+                    }
+                    if (peakGrad > 18 && peakR > 0) {
+                        // Outer concentric rings of Scannable_Reticle.png extend ~1.35x beyond the dark center disk
+                        rSum += peakR * 1.32;
+                        rCount++;
+                    }
+                }
+                if (rCount >= 4) {
+                    const estR = rSum / rCount;
+                    detectedReticleRadiusPx = detectedReticleFrames === 0
+                        ? estR
+                        : detectedReticleRadiusPx * 0.7 + estR * 0.3;
+                    detectedReticleFrames++;
+                }
+            }
+            return detected;
         }
 
         // Bilinear grayscale sampling eliminates nearest-pixel quantization stairs
@@ -2276,15 +2399,19 @@
             return top + dy * (bot - top);
         }
 
-        // Capture circularly-masked zero-mean unit-norm template directly from the scannable image
-        function captureReticleTemplate(centerX, centerY) {
+        // Capture circularly-masked zero-mean unit-norm template sized to the scannable image
+        function captureReticleTemplate(centerX, centerY, targetRadiusPx) {
             templateSamples = [];
             const rawVals = [];
             const coords = [];
-            const radiusSq = TEMPLATE_HALF * TEMPLATE_HALF;
 
-            for (let dy = -TEMPLATE_HALF; dy <= TEMPLATE_HALF; dy += 2) {
-                for (let dx = -TEMPLATE_HALF; dx <= TEMPLATE_HALF; dx += 2) {
+            const halfR = Math.max(11, Math.min(22, Math.round(targetRadiusPx || 14)));
+            activeTemplateHalf = halfR;
+            const stride = halfR >= 17 ? 3 : 2;
+            const radiusSq = halfR * halfR;
+
+            for (let dy = -halfR; dy <= halfR; dy += stride) {
+                for (let dx = -halfR; dx <= halfR; dx += stride) {
                     if (dx * dx + dy * dy > radiusSq) continue;
                     const lum = sampleGrayBilinear(centerX + dx, centerY + dy);
                     if (lum < 0) continue;
@@ -2350,7 +2477,7 @@
             return dot / Math.sqrt(variance);
         }
 
-        // Coarse-to-fine ZNCC search with continuous bilinear sub-pixel peak refinement
+        // Coarse-to-fine ZNCC search on a fixed lattice with continuous bilinear sub-pixel peak refinement
         function trackReticleTemplate(predPx, predPy) {
             if (!templateCaptured || templateSamples.length === 0) return null;
 
@@ -2358,13 +2485,14 @@
             const cosR = Math.cos(-deltaRoll);
             const sinR = Math.sin(-deltaRoll);
 
-            const margin = Math.ceil(TEMPLATE_HALF * Math.max(1.2, lastTrackedScale)) + 2;
-            const searchRadius = isVisualLocked ? 22 : 44;
+            const margin = Math.ceil(activeTemplateHalf * Math.max(1.25, lastTrackedScale)) + 2;
+            const searchRadius = isVisualLocked ? 24 : 48;
             const step = isVisualLocked ? 3 : 4;
 
-            const minX = Math.max(margin, Math.floor(predPx - searchRadius));
+            // Fixed-lattice alignment prevents coarse grid phase jitter as predPx shifts fractionally
+            const minX = Math.max(margin, Math.floor((predPx - searchRadius) / step) * step);
             const maxX = Math.min(TRACK_W - margin - 2, Math.ceil(predPx + searchRadius));
-            const minY = Math.max(margin, Math.floor(predPy - searchRadius));
+            const minY = Math.max(margin, Math.floor((predPy - searchRadius) / step) * step);
             const maxY = Math.min(TRACK_H - margin - 2, Math.ceil(predPy + searchRadius));
 
             let bestScore = -1;
@@ -2383,7 +2511,7 @@
                 }
             }
 
-            if (bestScore < 0.36) return null;
+            if (bestScore < 0.38) return null;
 
             // Fine 1px pass around coarse peak
             let fineScore = bestScore;
@@ -2404,7 +2532,7 @@
                 }
             }
 
-            if (fineScore < 0.50) return null;
+            if (fineScore < 0.52) return null;
 
             // Parabolic sub-pixel peak fitting on continuous bilinear correlation surface
             const sL = evaluateZNCC(fineX - 1, fineY, cosR, sinR, lastTrackedScale);
@@ -2417,17 +2545,17 @@
             const subX = (Math.abs(denomX) > 1e-4) ? Math.max(-0.5, Math.min(0.5, (sL - sR) / denomX)) : 0;
             const subY = (Math.abs(denomY) > 1e-4) ? Math.max(-0.5, Math.min(0.5, (sU - sD) / denomY)) : 0;
 
-            // Fine 2% multi-scale refinement with strict gain threshold to prevent Z-depth popping
+            // Strict 1.5% scale refinement with high gain margin prevents Z-depth breathing jitter
             let bestScale = lastTrackedScale;
             let bestScaleScore = fineScore;
             const candScales = [
-                Math.max(0.55, lastTrackedScale * 0.98),
-                Math.min(1.85, lastTrackedScale * 1.02)
+                Math.max(0.65, lastTrackedScale * 0.985),
+                Math.min(1.65, lastTrackedScale * 1.015)
             ];
             for (let i = 0; i < candScales.length; i++) {
                 const cs = candScales[i];
                 const sc = evaluateZNCC(fineX + subX, fineY + subY, cosR, sinR, cs);
-                if (sc > bestScaleScore + 0.022) {
+                if (sc > bestScaleScore + 0.028) {
                     bestScaleScore = sc;
                     bestScale = cs;
                 }
@@ -2441,34 +2569,19 @@
             };
         }
 
-        // Every-frame XR Origin ray lock with 3D One-Euro stabilization on cameraOffset.position
-        function applyXROriginCameraLock(filteredU, filteredV, filteredScale, nowSec) {
+        // Solve world-space cameraOffset target ONLY on fresh visual frames (prevents 30Hz/60Hz gyro fighting)
+        function solveXROriginTargetFromVisual(filteredU, filteredV, filteredScale) {
             const { ndcX, ndcY } = videoUVToScreenNDC(filteredU, filteredV);
 
-            // Ensure camera world matrix reflects this frame's One-Euro-filtered rotation
             xrOrigin.updateMatrixWorld(true);
 
-            // Compute exact unit ray from camera orientation through tracked NDC screen coordinates
             tmpVecA.set(ndcX, ndcY, 0.5).unproject(camera);
             camera.getWorldPosition(tmpVecB);
             tmpVecA.sub(tmpVecB).normalize();
 
-            // Target distance scales inversely with heavily stabilized marker scale
-            const desiredDepth = Math.max(1.35, Math.min(4.8, ANCHOR_DEPTH / Math.max(0.55, filteredScale)));
-
-            // Place cameraOffset so cameraWorldPos + rayDir * desiredDepth === worldAnchor.position
-            tmpVecC.copy(worldAnchor.position).addScaledVector(tmpVecA, -desiredDepth);
-
-            if (typeof nowSec === 'number') {
-                cameraOffset.position.set(
-                    camPosXEuro.filter(tmpVecC.x, nowSec),
-                    camPosYEuro.filter(tmpVecC.y, nowSec),
-                    camPosZEuro.filter(tmpVecC.z, nowSec)
-                );
-            } else {
-                cameraOffset.position.copy(tmpVecC);
-            }
-            xrOrigin.updateMatrixWorld(true);
+            const desiredDepth = Math.max(1.35, Math.min(4.8, ANCHOR_DEPTH / Math.max(0.65, filteredScale)));
+            targetCameraOffsetPos.copy(worldAnchor.position).addScaledVector(tmpVecA, -desiredDepth);
+            hasCameraOffsetTarget = true;
         }
 
         function updateXROriginTracking(nowSec) {
@@ -2476,7 +2589,7 @@
 
             const hasNewFrame = grabGrayscaleVideoFrame();
             if (hasNewFrame && templateCaptured) {
-                // Predict where the scannable image moved using current gyroscope pose
+                // Predict marker screen position using current One-Euro-filtered gyro pose
                 tmpVecA.copy(worldAnchor.position).project(camera);
                 let predU = lastTrackedU;
                 let predV = lastTrackedV;
@@ -2488,38 +2601,80 @@
 
                 const match = trackReticleTemplate(predU * TRACK_W, predV * TRACK_H);
                 if (match) {
-                    // Dampen low-confidence jump outliers so noisy frames never kick the occluder box
-                    let targetU = match.u;
-                    let targetV = match.v;
-                    if (isVisualLocked && match.score < 0.62) {
-                        targetU = lastTrackedU + (match.u - lastTrackedU) * 0.45;
-                        targetV = lastTrackedV + (match.v - lastTrackedV) * 0.45;
+                    const jumpDist = Math.hypot(match.u - lastTrackedU, match.v - lastTrackedV);
+
+                    // Reject single-frame visual jump glitches unless confirmed on consecutive frames
+                    if (isVisualLocked && jumpDist > 0.075 && pendingOutlierCount < 1) {
+                        pendingOutlierCount++;
+                    } else {
+                        pendingOutlierCount = 0;
+
+                        // Confidence-weighted blending attenuates noisy matches before One-Euro filtering
+                        const confWeight = match.score >= 0.72 ? 1.0 : 0.42;
+                        const targetU = isVisualLocked ? lastTrackedU + (match.u - lastTrackedU) * confWeight : match.u;
+                        const targetV = isVisualLocked ? lastTrackedV + (match.v - lastTrackedV) * confWeight : match.v;
+
+                        isVisualLocked = true;
+                        missedVisualFrames = 0;
+                        lastTrackedU = targetU;
+                        lastTrackedV = targetV;
+                        lastTrackedScale = match.scale;
+
+                        const fU = uEuroFilter.filter(targetU, nowSec);
+                        const fV = vEuroFilter.filter(targetV, nowSec);
+                        const fS = scaleEuroFilter.filter(match.scale, nowSec);
+                        solveXROriginTargetFromVisual(fU, fV, fS);
                     }
-
-                    isVisualLocked = true;
-                    missedVisualFrames = 0;
-                    lastTrackedU = targetU;
-                    lastTrackedV = targetV;
-                    lastTrackedScale = match.scale;
-
-                    const fU = uEuroFilter.filter(targetU, nowSec);
-                    const fV = vEuroFilter.filter(targetV, nowSec);
-                    const fS = scaleEuroFilter.filter(match.scale, nowSec);
-                    applyXROriginCameraLock(fU, fV, fS, nowSec);
                 } else {
+                    pendingOutlierCount = 0;
                     missedVisualFrames++;
-                    if (missedVisualFrames > 5) {
+                    if (missedVisualFrames > 6) {
                         isVisualLocked = false;
                     }
-                    // When turned away from marker, worldAnchor naturally holds world-space pose via gyro
                 }
-            } else if (isVisualLocked && templateCaptured) {
-                // Keep ray-locked between video frames with smooth 3D One-Euro filtering
-                const fU = uEuroFilter.xFilter.initialized ? uEuroFilter.xFilter.s : lastTrackedU;
-                const fV = vEuroFilter.xFilter.initialized ? vEuroFilter.xFilter.s : lastTrackedV;
-                const fS = scaleEuroFilter.xFilter.initialized ? scaleEuroFilter.xFilter.s : lastTrackedScale;
-                applyXROriginCameraLock(fU, fV, fS, nowSec);
             }
+
+            // Smoothly converge cameraOffset.position toward the solved 3D target every display frame
+            // (Between 30Hz video frames, gyro holds worldAnchor naturally in 3D space with zero sawtooth jitter)
+            if (hasCameraOffsetTarget && isVisualLocked) {
+                cameraOffset.position.set(
+                    camPosXEuro.filter(targetCameraOffsetPos.x, nowSec),
+                    camPosYEuro.filter(targetCameraOffsetPos.y, nowSec),
+                    camPosZEuro.filter(targetCameraOffsetPos.z, nowSec)
+                );
+                xrOrigin.updateMatrixWorld(true);
+            }
+        }
+
+        // Compute the exact screen dimensions (px) of the scannable image from live detection & scanner frame
+        function getScannableImageScreenDimensions() {
+            const frame = document.getElementById('scanner-frame');
+            const rect = frame ? frame.getBoundingClientRect() : null;
+            const fallbackDim = Math.min(230, Math.round(Math.min(window.innerWidth, window.innerHeight) * 0.58));
+            const frameW = (rect && rect.width > 40) ? rect.width : fallbackDim;
+            const frameH = (rect && rect.height > 40) ? rect.height : Math.round(frameW / scannableImageAspect);
+
+            let measuredH = frameH;
+            let measuredW = frameW;
+
+            // If live camera detected the scannable image boundary, convert its video-space extent to screen pixels
+            if (cameraReady && detectedReticleFrames >= 2 && detectedReticleRadiusPx > 6) {
+                const diamUV = (detectedReticleRadiusPx * 2) / TRACK_H;
+                const pTop = videoUVToScreenNDC(0.5, 0.5 - diamUV * 0.5);
+                const pBot = videoUVToScreenNDC(0.5, 0.5 + diamUV * 0.5);
+                const detectedScreenH = Math.abs(pTop.ndcY - pBot.ndcY) * 0.5 * window.innerHeight;
+                if (isFinite(detectedScreenH) && detectedScreenH > 50) {
+                    // Clamp sensibly around the scanner frame so noisy backgrounds cannot over-scale the portal
+                    const clampedH = Math.max(frameH * 0.65, Math.min(frameH * 1.30, detectedScreenH));
+                    measuredH = clampedH;
+                    measuredW = clampedH * scannableImageAspect;
+                }
+            }
+
+            return {
+                screenW: measuredW,
+                screenH: measuredH
+            };
         }
 
         // ============================================================
@@ -2530,13 +2685,24 @@
             isEnvironmentSpawned = true;
             isScanning = false;
 
+            // Measure scannable image screen size BEFORE hiding #scanner-ui
+            const { screenW, screenH } = getScannableImageScreenDimensions();
+
             const scannerUI = document.getElementById('scanner-ui');
             if (scannerUI) scannerUI.style.display = 'none';
 
-            // Capture visual ZNCC template from center of the live camera feed if available
+            // Rebuild occluder box & diorama if Scannable_Reticle.png loaded with a different aspect ratio
+            if (Math.abs(scannableImageAspect - builtBoxAspect) > 0.03) {
+                buildHoleInTheWallEnvironment(scannableImageAspect);
+            }
+
+            // Capture visual ZNCC template sized to the scannable image from center of live camera feed
             if (cameraReady) {
                 grabGrayscaleVideoFrame();
-                captureReticleTemplate(TRACK_W * 0.5, TRACK_H * 0.5);
+                const templateR = detectedReticleFrames >= 2
+                    ? detectedReticleRadiusPx * 0.72
+                    : Math.round((screenH / Math.max(window.innerHeight, 1)) * TRACK_H * 0.36);
+                captureReticleTemplate(TRACK_W * 0.5, TRACK_H * 0.5, templateR);
             }
 
             // Place worldAnchor directly along the current camera gaze at ANCHOR_DEPTH
@@ -2555,6 +2721,27 @@
                 worldAnchor.up.set(0, 1, 0);
                 worldAnchor.lookAt(tmpVecA);
             }
+
+            // Match the 3D occluder box & environment physical dimensions 1:1 to the scannable image on screen
+            const fovRad = THREE.MathUtils.degToRad(camera.fov);
+            const visibleWorldH = 2 * ANCHOR_DEPTH * Math.tan(fovRad * 0.5);
+            const unitsPerScreenPx = visibleWorldH / Math.max(window.innerHeight, 1);
+            const targetWorldH = Math.max(0.45, Math.min(2.6, screenH * unitsPerScreenPx));
+            const anchorScale = targetWorldH / builtBoxH;
+            worldAnchor.scale.setScalar(anchorScale);
+
+            // Tighten shadow frustum to the exact scaled diorama size for crisp outdoor shadows
+            if (dioramaSunRef) {
+                const sBound = Math.max(builtBoxW, builtBoxH, builtBoxDepth) * anchorScale * 0.85;
+                dioramaSunRef.shadow.camera.left = -sBound;
+                dioramaSunRef.shadow.camera.right = sBound;
+                dioramaSunRef.shadow.camera.top = sBound;
+                dioramaSunRef.shadow.camera.bottom = -sBound;
+                dioramaSunRef.shadow.camera.near = Math.max(0.15, 0.35 * anchorScale);
+                dioramaSunRef.shadow.camera.far = Math.max(3.5, 5.5 * anchorScale);
+                dioramaSunRef.shadow.camera.updateProjectionMatrix();
+            }
+
             worldAnchor.visible = true;
 
             // Keep frisbee hidden until the user taps and holds the screen
@@ -2572,6 +2759,9 @@
             camPosYEuro.reset(0);
             camPosZEuro.reset(0);
             camQuatEuro.reset(camera.quaternion);
+            targetCameraOffsetPos.set(0, 0, 0);
+            hasCameraOffsetTarget = false;
+            pendingOutlierCount = 0;
             isVisualLocked = templateCaptured;
 
             // Randomize initial green target tick position
@@ -2722,6 +2912,9 @@
             uiPhase = 'scanning';
             isScanning = true;
             reticleStableFrames = 0;
+            detectedReticleRadiusPx = 0;
+            detectedReticleFrames = 0;
+            updateScannerFrameAspect();
             const scannerUI = document.getElementById('scanner-ui');
             if (scannerUI) scannerUI.style.display = 'flex';
         }
@@ -2785,20 +2978,21 @@
                 // Smooth hyzer arc from the base of the camera view straight through the portal into the basket chains
                 frisbeeEndLocal.copy(basketTargetLocal);
                 frisbeeControlLocal.set(
-                    (frisbeeStartLocal.x + frisbeeEndLocal.x) * 0.5 - 0.16,
-                    Math.max(frisbeeStartLocal.y, frisbeeEndLocal.y) + 0.52,
+                    (frisbeeStartLocal.x + frisbeeEndLocal.x) * 0.5 - 0.12,
+                    Math.max(frisbeeStartLocal.y, frisbeeEndLocal.y) + 0.38,
                     (frisbeeStartLocal.z + frisbeeEndLocal.z) * 0.5
                 );
             } else {
                 // Miss short or overshoot based on how far off the purple line was from the green tick (kept inside occluder box)
                 const missRatio = Math.max(-1, Math.min(1, diff / 45));
-                const sideDrift = Math.max(-0.62, Math.min(0.62, (diff >= 0 ? 0.34 : -0.32) + (Math.random() - 0.5) * 0.12));
-                const endZ = Math.max(-2.14, Math.min(-0.32, basketTargetLocal.z - missRatio * 0.68));
-                const endY = missRatio < 0 ? -0.92 : -0.74;
+                const maxSide = builtBoxW * 0.40;
+                const sideDrift = Math.max(-maxSide, Math.min(maxSide, (diff >= 0 ? 0.28 : -0.26) + (Math.random() - 0.5) * 0.10));
+                const endZ = Math.max(-builtBoxDepth + 0.14, Math.min(-0.24, basketTargetLocal.z - missRatio * (builtBoxDepth * 0.34)));
+                const endY = missRatio < 0 ? builtFloorY + 0.06 : builtFloorY + 0.22;
                 frisbeeEndLocal.set(sideDrift, endY, endZ);
                 frisbeeControlLocal.set(
                     (frisbeeStartLocal.x + endXOr(sideDrift)) * 0.5,
-                    Math.max(frisbeeStartLocal.y, endY) + 0.48 + missRatio * 0.14,
+                    Math.max(frisbeeStartLocal.y, endY) + 0.34 + missRatio * 0.10,
                     (frisbeeStartLocal.z + endZ) * 0.5
                 );
             }
