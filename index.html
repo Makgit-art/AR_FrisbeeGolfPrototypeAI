@@ -44,7 +44,7 @@
             z-index: 10;
             display: flex;
             flex-direction: column;
-            justify-content: space-between;
+            justify-content: center;
             align-items: center;
             padding: 36px 20px 56px 20px;
             box-sizing: border-box;
@@ -74,24 +74,263 @@
             color: white;
         }
 
-        /* Top Banner Styles */
-        .banner-container {
+        /* Full-Screen Purple AR Frame Border (Shared Across All 3 Reference UIs) */
+        #ar-frame-border {
+            display: none;
+            position: fixed;
+            inset: 0;
+            border: 6px solid #8B4DFF;
+            box-sizing: border-box;
+            pointer-events: none;
+            z-index: 90;
+        }
+
+        /* Top-Right Corner Badges (AR Browsing UI & Game Time UI) */
+        .corner-badge {
+            display: none;
+            position: fixed;
+            top: 0;
+            right: 0;
+            width: clamp(114px, 30vw, 152px);
+            height: clamp(122px, 32vw, 162px);
+            border: 5px solid #8B4DFF;
+            border-radius: 10px;
+            box-sizing: border-box;
+            z-index: 110;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            text-align: center;
+            padding: 8px;
+            pointer-events: none;
+            box-shadow: 0 4px 10px rgba(0, 0, 0, 0.2);
+        }
+
+        /* AR Browsing UI: Top-Right "Hole in the Wall" Green Gradient Card */
+        #ar-browsing-badge {
+            background: linear-gradient(125deg, #6CE05B 0%, #C5DE59 100%);
+        }
+
+        .browsing-title-text {
+            font-size: clamp(1.18rem, 4.9vw, 1.65rem);
+            line-height: 1.15;
+            font-style: italic;
+        }
+
+        .browsing-title-bg {
+            -webkit-text-stroke: 6px #8B4DFF;
+            color: #8B4DFF;
+        }
+
+        /* Game Time UI: Top-Right "TIME LEFT..." Countdown Card */
+        #game-time-badge {
+            background: linear-gradient(50deg, #FFF3A6 0%, #FFD6CF 48%, #FF9FF4 100%);
+            justify-content: space-evenly;
+        }
+
+        .time-left-label {
+            font-family: 'Arial Black', 'Helvetica Neue', Arial, sans-serif;
+            font-weight: 900;
+            color: #1B7A43;
+            font-size: clamp(0.68rem, 3vw, 0.92rem);
+            letter-spacing: 0.02em;
+            line-height: 1;
+            margin-top: 2px;
+        }
+
+        .timer-num-wrapper {
+            font-size: clamp(2.8rem, 11.5vw, 4.1rem);
+            line-height: 0.95;
+            font-style: italic;
+        }
+
+        .timer-num-bg {
+            -webkit-text-stroke: 9px #1B7A43;
+            color: #1B7A43;
+        }
+
+        .timer-num-fg {
+            color: #FFF7E4;
+        }
+
+        /* Bottom Center "Tap and Hold" Prompt & 8-Segment Green Ring */
+        #bottom-hold-area {
+            display: none;
+            position: fixed;
+            bottom: 24px;
+            left: 50%;
+            transform: translateX(-50%);
+            z-index: 110;
+            flex-direction: column;
+            align-items: center;
+            pointer-events: none;
+        }
+
+        #tap-hold-text {
+            opacity: 0;
+            transform: translateY(8px);
+            transition: opacity 0.35s ease, transform 0.35s ease;
+            margin-bottom: 10px;
+            white-space: nowrap;
+            font-size: clamp(1.45rem, 6vw, 2.05rem);
+            font-style: italic;
+        }
+
+        #tap-hold-text.visible {
+            opacity: 1;
+            transform: translateY(0);
+        }
+
+        .tap-hold-bg {
+            -webkit-text-stroke: 6px #8B4DFF;
+            color: #8B4DFF;
+        }
+
+        #bottom-hold-ring {
+            width: clamp(88px, 24vw, 114px);
+            height: clamp(88px, 24vw, 114px);
+            transition: transform 0.12s ease;
+        }
+
+        #bottom-hold-ring.charging {
+            transform: scale(0.95);
+        }
+
+        .ring-segment {
+            fill: none;
+            stroke: #CBEEC2;
+            stroke-width: 7;
+            stroke-linecap: butt;
+            transition: stroke 0.08s ease;
+        }
+
+        .ring-segment.active {
+            stroke: #74ED63;
+        }
+
+        /* Game Time UI: Right-Side Vertical Slingshot Power Meter */
+        #vertical-power-slider {
+            display: none;
+            position: fixed;
+            top: calc(clamp(122px, 32vw, 162px) - 2px);
+            right: 6px;
+            width: 38px;
+            height: clamp(195px, 33vh, 285px);
             background-color: #B0B0B0;
-            border: 4px solid black;
-            border-radius: 20px;
-            padding: 8px 28px;
-            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.3);
+            border: 2px solid #000;
+            border-radius: 6px;
+            padding: 12px 0;
+            box-sizing: border-box;
+            flex-direction: column;
+            align-items: center;
+            z-index: 115;
+            pointer-events: none;
+            box-shadow: 0 3px 8px rgba(0, 0, 0, 0.25);
+        }
+
+        .v-slider-cap {
+            width: 22px;
+            height: 3px;
+            background-color: #000;
+            flex-shrink: 0;
+        }
+
+        .v-slider-track-container {
+            flex: 1;
+            width: 100%;
             position: relative;
-            z-index: 100;
-            transition: opacity 0.4s ease;
+            display: flex;
+            justify-content: center;
         }
 
-        .banner-text-bg {
-            -webkit-text-stroke: 8px #8B5CF6;
-            color: #8B5CF6;
+        .v-slider-rail {
+            width: 8px;
+            height: 100%;
+            background-color: #000;
+            position: relative;
         }
 
-        /* Center Start / Continue Button Styles */
+        .v-slider-fill {
+            position: absolute;
+            bottom: 0;
+            left: 50%;
+            transform: translateX(-50%);
+            width: 4px;
+            height: 0%;
+            background-color: #D282FF;
+            z-index: 10;
+        }
+
+        .v-slider-target-line {
+            position: absolute;
+            bottom: 50%;
+            left: 50%;
+            transform: translate(-50%, 50%);
+            width: 24px;
+            height: 4px;
+            background-color: #74ED63;
+            z-index: 20;
+        }
+
+        /* Game Over UI Overlay */
+        #game-over-overlay {
+            display: none;
+            position: fixed;
+            inset: 0;
+            z-index: 250;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            pointer-events: auto;
+        }
+
+        #game-over-card {
+            background: linear-gradient(120deg, #6CE05B 0%, #C5DE59 100%);
+            border: 2px solid #000;
+            border-radius: 8px;
+            padding: 12px 34px;
+            min-width: clamp(220px, 60vw, 310px);
+            text-align: center;
+            cursor: pointer;
+            box-shadow: 0 5px 14px rgba(0, 0, 0, 0.28);
+            touch-action: manipulation;
+            -webkit-tap-highlight-color: transparent;
+            transition: transform 0.1s ease;
+        }
+
+        #game-over-card:active {
+            transform: scale(0.96);
+        }
+
+        .gameover-text-wrapper {
+            font-size: clamp(1.8rem, 7.2vw, 2.55rem);
+            font-style: italic;
+            line-height: 1.15;
+        }
+
+        .gameover-text-bg {
+            -webkit-text-stroke: 7px #1B7A43;
+            color: #1B7A43;
+        }
+
+        .gameover-text-fg {
+            color: #FFFDF5;
+        }
+
+        #game-over-score-bar {
+            margin-top: 12px;
+            background-color: #D9D9D9;
+            padding: 8px 28px;
+            min-width: clamp(160px, 42vw, 220px);
+            text-align: center;
+            font-family: Arial, Helvetica, sans-serif;
+            font-size: clamp(1rem, 4.2vw, 1.3rem);
+            font-weight: 500;
+            color: #000;
+            box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);
+        }
+
+        /* Center Start Button Styles */
         .scan-button {
             background: linear-gradient(135deg, #74ED63 0%, #C4D942 100%);
             border: 4px solid black;
@@ -117,62 +356,6 @@
             color: #246B3E;
         }
 
-        /* Bottom Slider Styles */
-        .slider-container {
-            background-color: #B0B0B0;
-            border: 4px solid black;
-            border-radius: 20px;
-            width: 100%;
-            max-width: 400px;
-            height: 64px;
-            display: flex;
-            align-items: center;
-            padding: 0 20px;
-            position: relative;
-            z-index: 100;
-            transition: opacity 0.4s ease;
-            box-sizing: border-box;
-        }
-
-        .slider-end-mark {
-            width: 4px;
-            height: 32px;
-            background-color: black;
-        }
-
-        .slider-track-container {
-            flex: 1;
-            display: flex;
-            align-items: center;
-            position: relative;
-            height: 100%;
-        }
-
-        .slider-track-left {
-            height: 10px;
-            width: 0%;
-            background-color: #D282FF;
-            border-top: 2px solid black;
-            border-bottom: 2px solid black;
-        }
-
-        .slider-track-right {
-            height: 10px;
-            flex: 1;
-            background-color: black;
-        }
-
-        .slider-target-line {
-            width: 6px;
-            height: 40px;
-            background-color: #74ED63;
-            border: 1px solid black;
-            position: absolute;
-            left: 50%;
-            transform: translateX(-50%);
-            z-index: 20;
-        }
-
         @keyframes pulse {
             0% { border-color: rgba(116, 237, 99, 1); box-shadow: 0 0 20px rgba(116, 237, 99, 0.5); }
             50% { border-color: rgba(116, 237, 99, 0.35); box-shadow: 0 0 10px rgba(116, 237, 99, 0.15); }
@@ -188,15 +371,57 @@
     <!-- Three.js Canvas Container -->
     <div id="three-container" style="position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: 1; pointer-events: none;"></div>
 
+    <!-- Full-Screen Purple AR Frame Border -->
+    <div id="ar-frame-border"></div>
+
     <!-- UI Overlay -->
     <div id="ui-layer">
 
-        <!-- Top Banner -->
-        <div id="top-banner" class="banner-container interactive-element" style="opacity: 0; pointer-events: none;">
-            <div class="text-outline-wrapper text-3xl sm:text-5xl md:text-6xl italic tracking-wide">
-                <span class="text-outline-bg banner-text-bg" aria-hidden="true">Hole in the Wall</span>
-                <span class="text-outline-fg">Hole in the Wall</span>
+        <!-- AR Browsing UI: Top-Right "Hole in the Wall" Badge -->
+        <div id="ar-browsing-badge" class="corner-badge">
+            <div class="text-outline-wrapper browsing-title-text">
+                <span class="text-outline-bg browsing-title-bg" aria-hidden="true">Hole in<br>the Wall</span>
+                <span class="text-outline-fg">Hole in<br>the Wall</span>
             </div>
+        </div>
+
+        <!-- Game Time UI: Top-Right Countdown Badge -->
+        <div id="game-time-badge" class="corner-badge">
+            <div class="time-left-label">TIME LEFT...</div>
+            <div class="text-outline-wrapper timer-num-wrapper">
+                <span id="timer-value-bg" class="text-outline-bg timer-num-bg" aria-hidden="true">10</span>
+                <span id="timer-value-fg" class="text-outline-fg timer-num-fg">10</span>
+            </div>
+        </div>
+
+        <!-- Game Time UI: Right-Side Vertical Slingshot Power Meter -->
+        <div id="vertical-power-slider">
+            <div class="v-slider-cap"></div>
+            <div class="v-slider-track-container">
+                <div class="v-slider-rail">
+                    <div class="v-slider-fill" id="power-fill"></div>
+                </div>
+                <div class="v-slider-target-line" id="target-line"></div>
+            </div>
+            <div class="v-slider-cap"></div>
+        </div>
+
+        <!-- Bottom Center "Tap and Hold" Text & 8-Segment Green Ring -->
+        <div id="bottom-hold-area">
+            <div id="tap-hold-text" class="text-outline-wrapper">
+                <span class="text-outline-bg tap-hold-bg" aria-hidden="true">Tap and Hold</span>
+                <span class="text-outline-fg">Tap and Hold</span>
+            </div>
+            <svg id="bottom-hold-ring" viewBox="0 0 120 120" aria-hidden="true">
+                <path class="ring-segment" d="M 61.6 14.0 A 46 46 0 0 1 91.4 26.4" />
+                <path class="ring-segment" d="M 93.6 28.6 A 46 46 0 0 1 106.0 58.4" />
+                <path class="ring-segment" d="M 106.0 61.6 A 46 46 0 0 1 93.6 91.4" />
+                <path class="ring-segment" d="M 91.4 93.6 A 46 46 0 0 1 61.6 106.0" />
+                <path class="ring-segment" d="M 58.4 106.0 A 46 46 0 0 1 28.6 93.6" />
+                <path class="ring-segment" d="M 26.4 91.4 A 46 46 0 0 1 14.0 61.6" />
+                <path class="ring-segment" d="M 14.0 58.4 A 46 46 0 0 1 26.4 28.6" />
+                <path class="ring-segment" d="M 28.6 26.4 A 46 46 0 0 1 58.4 14.0" />
+            </svg>
         </div>
 
         <!-- Center Start Button -->
@@ -210,15 +435,15 @@
         <!-- Score Popup -->
         <div id="score-popup" style="display: none; position: absolute; left: 50%; top: 45%; color: #74ED63; font-family: 'Shrikhand', Georgia, serif; font-size: 2rem; font-weight: bold; -webkit-text-stroke: 1.5px black; z-index: 150; pointer-events: none; transition: transform 0.6s ease-out, opacity 0.6s ease-out; transform: translate(-50%, -50%);">+ 1 Point</div>
 
-        <!-- Continue Overlay -->
-        <div id="continue-overlay" style="display: none; position: absolute; top: 0; left: 0; height: 100%; width: 100%; background-color: rgba(0, 0, 0, 0.8); z-index: 250; flex-direction: column; justify-content: center; align-items: center; pointer-events: auto;">
-            <div class="text-white text-4xl mb-6 tracking-wider" style="-webkit-text-stroke: 2px black;">20 Misses!</div>
-            <button id="continue-btn" type="button" class="scan-button interactive-element">
-                <div class="text-outline-wrapper text-3xl italic tracking-wider">
-                    <span class="text-outline-bg scan-text-bg" aria-hidden="true">Continue?</span>
-                    <span class="text-outline-fg">Continue?</span>
+        <!-- Game Over UI Overlay -->
+        <div id="game-over-overlay">
+            <div id="game-over-card" role="button" tabindex="0" aria-label="Game Over - Tap to Play Again">
+                <div class="text-outline-wrapper gameover-text-wrapper">
+                    <span class="text-outline-bg gameover-text-bg" aria-hidden="true">Game Over</span>
+                    <span class="text-outline-fg gameover-text-fg">Game Over</span>
                 </div>
-            </button>
+            </div>
+            <div id="game-over-score-bar">Your Score:&nbsp;&nbsp;<span id="final-score-value">0</span></div>
         </div>
 
         <!-- Simulated Image Scanner UI -->
@@ -242,22 +467,13 @@
             </div>
         </div>
 
-        <!-- Bottom Power Slider -->
-        <div id="bottom-slider" class="slider-container interactive-element" style="opacity: 0; pointer-events: none;">
-            <div class="slider-end-mark"></div>
-            <div class="slider-track-container mx-1">
-                <div class="slider-track-left" id="power-fill"></div>
-                <div class="slider-track-right"></div>
-                <div class="slider-target-line" id="target-line"></div>
-            </div>
-            <div class="slider-end-mark"></div>
-        </div>
-
     </div>
 
     <!-- Application Logic -->
     <script>
-        // Game State Variables
+        // ============================================================
+        // 1. GAME STATE, XR ORIGIN & ONE-EURO FILTER CONFIGURATION
+        // ============================================================
         let isGameActive = false;
         let hasGameStarted = false;
         let isScanningMarker = false;
@@ -266,25 +482,34 @@
         let powerDirection = 1;
         const chargeSpeed = 95; // Percentage per second
         let targetPower = 50;
-        const tolerance = 6; // +/- 6% for a successful throw
+        const tolerance = 6; // +/- 6% for purple line hitting green line
 
-        let misses = 0;
         let score = 0;
         let isGameOver = false;
+
+        // UI Flow & Countdown State ('start' | 'scanning' | 'browsing' | 'gametime' | 'gameover')
+        let uiPhase = 'start';
+        const ROUND_DURATION_SEC = 10;
+        let timeLeft = ROUND_DURATION_SEC;
+        let isCountdownActive = false;
+        let lastDisplayedSecond = ROUND_DURATION_SEC;
+        let tapHoldTimerId = null;
 
         // Three.js Variables
         let scene, camera, renderer, targetTemplateMesh;
         let xrOrigin, cameraOffset, trackablesRoot; // Unity-style XR Origin hierarchy
         let activeTargets = [];
         let currentTarget = null;
-        let controls = null; // Visual-Inertial Orientation Controls
+        let controls = null; // Mobile DeviceOrientationControls
         let lastTime = 0;
+        let isAnimationLoopStarted = false;
 
         // 3D Park Diorama Dimensions (8.5" x 11" footprint in meters)
         const DIORAMA_WIDTH_M = 0.2159;  // 8.5 inches
         const DIORAMA_DEPTH_M = 0.2794;  // 11.0 inches
+        const CAVITY_HEIGHT_M = 0.295;   // Fits tall hero tree cleanly inside portal
         const INITIAL_ANCHOR_DIST = 0.9144; // 3 feet initial distance
-        const PORTAL_BASE_SCALE = 2.0;   // Doubled constant real-world scale of the 3D environment and occluder box
+        const PORTAL_BASE_SCALE = 2.0;   // Doubled constant physical scale
 
         // Industry-standard One-Euro Filter: rock-steady when still, near-zero lag when moving
         class OneEuroFilter {
@@ -355,6 +580,11 @@
             baseRadiusNorm: 0.14
         };
 
+        // Offscreen Luminance Canvas for Object-Fit-Cover Matched Tracking
+        const trackCanvas = document.createElement('canvas');
+        const trackCtx = trackCanvas.getContext('2d', { willReadFrequently: true });
+        const TRACK_MAX_DIM = 160;
+
         // World-Space Anchor & Visual Reticle Tracking Variables
         let anchorQuaternion = new THREE.Quaternion();
         let lastDetectedNormX = 0.5;
@@ -398,12 +628,14 @@
         let desktopPitch = 0;
 
         // ============================================================
-        // 1. LIVE CAMERA FEED
+        // 2. CAMERA FEED ACCESS
         // ============================================================
         async function startCameraFeed() {
             const video = document.getElementById('camera-feed');
-            if (!video || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return;
-
+            if (!video || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                console.warn('Camera API unavailable; continuing with fallback viewport.');
+                return;
+            }
             try {
                 const stream = await navigator.mediaDevices.getUserMedia({
                     video: {
@@ -416,48 +648,43 @@
                 video.srcObject = stream;
                 await video.play().catch(() => {});
             } catch (err) {
-                console.warn('Rear camera unavailable, trying fallback camera:', err);
+                console.warn('Rear camera access failed, trying default camera:', err);
                 try {
                     const fallbackStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
                     video.srcObject = fallbackStream;
                     await video.play().catch(() => {});
-                } catch (fallbackErr) {
-                    console.warn('Camera feed unavailable:', fallbackErr);
+                } catch (err2) {
+                    console.warn('Camera unavailable:', err2);
                 }
             }
         }
 
         // ============================================================
-        // 2. THREE.JS & UNITY-STYLE XR ORIGIN INITIALIZATION
+        // 3. THREE.JS & UNITY-STYLE XR ORIGIN INITIALIZATION
         // ============================================================
         function initThreeJS() {
             if (renderer) return;
+            const container = document.getElementById('three-container');
 
             scene = new THREE.Scene();
 
-            // Unity-style XR Origin hierarchy:
-            // XR Origin -> Camera Offset -> Main Camera (6DoF pose driven by real-world tracking)
+            // Tighter near/far planes maximize mobile WebGL depth-buffer precision for the occluder box
+            camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.04, 25);
+
+            // Unity-Style XR Origin Hierarchy: XR Origin -> Camera Offset -> Camera
             xrOrigin = new THREE.Group();
             xrOrigin.name = 'XR-Origin';
-            scene.add(xrOrigin);
-
             cameraOffset = new THREE.Group();
             cameraOffset.name = 'Camera-Offset';
+            cameraOffset.position.set(0, 0, INITIAL_ANCHOR_DIST);
+            cameraOffset.add(camera);
             xrOrigin.add(cameraOffset);
+            scene.add(xrOrigin);
 
-            // Trackables root: holds the real-world tracked image anchor at a fixed world origin & scale
+            // Trackables Root anchored permanently at world origin (0, 0, 0)
             trackablesRoot = new THREE.Group();
             trackablesRoot.name = 'Trackables';
             scene.add(trackablesRoot);
-
-            camera = new THREE.PerspectiveCamera(
-                60,
-                window.innerWidth / window.innerHeight,
-                0.04,
-                25
-            );
-            camera.position.set(0, 0, 0);
-            cameraOffset.add(camera);
 
             renderer = new THREE.WebGLRenderer({
                 antialias: true,
@@ -465,52 +692,53 @@
                 powerPreference: 'high-performance',
                 precision: 'highp'
             });
-            renderer.setSize(window.innerWidth, window.innerHeight);
             renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 3));
+            renderer.setSize(window.innerWidth, window.innerHeight);
             renderer.outputEncoding = THREE.sRGBEncoding;
             renderer.toneMapping = THREE.ACESFilmicToneMapping;
             renderer.toneMappingExposure = 1.08;
             renderer.shadowMap.enabled = true;
             renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-
-            const container = document.getElementById('three-container');
-            container.innerHTML = '';
+            renderer.sortObjects = true;
+            renderer.domElement.style.display = 'block';
+            renderer.domElement.style.width = '100%';
+            renderer.domElement.style.height = '100%';
             container.appendChild(renderer.domElement);
 
-            // Balanced Studio + Daylight Lighting with Crisp High-Resolution Shadow Frustum
-            const hemiLight = new THREE.HemisphereLight(0xf4f9ff, 0x3b4d2b, 0.72);
+            // Lighting matching the reference 3D park renders (dappled sun + sky bounce)
+            const hemiLight = new THREE.HemisphereLight(0xd9f1ff, 0x3b4d23, 0.78);
             scene.add(hemiLight);
 
-            const dirLight = new THREE.DirectionalLight(0xfff7e6, 1.15);
-            dirLight.position.set(0.7, 1.55, 0.85);
-            dirLight.castShadow = true;
-            dirLight.shadow.mapSize.set(2048, 2048);
-            dirLight.shadow.camera.near = 0.2;
-            dirLight.shadow.camera.far = 4.2;
-            dirLight.shadow.camera.left = -0.58;
-            dirLight.shadow.camera.right = 0.58;
-            dirLight.shadow.camera.top = 0.58;
-            dirLight.shadow.camera.bottom = -0.58;
-            dirLight.shadow.bias = -0.0004;
-            dirLight.shadow.normalBias = 0.0025;
-            trackablesRoot.add(dirLight);
-            trackablesRoot.add(dirLight.target);
+            const sunLight = new THREE.DirectionalLight(0xfff4e0, 1.35);
+            sunLight.position.set(0.55, 1.25, 0.65);
+            sunLight.castShadow = true;
+            sunLight.shadow.mapSize.width = 2048;
+            sunLight.shadow.mapSize.height = 2048;
+            sunLight.shadow.camera.near = 0.2;
+            sunLight.shadow.camera.far = 3.5;
+            const d = 0.58;
+            sunLight.shadow.camera.left = -d;
+            sunLight.shadow.camera.right = d;
+            sunLight.shadow.camera.top = d;
+            sunLight.shadow.camera.bottom = -d;
+            sunLight.shadow.bias = -0.0005;
+            sunLight.shadow.normalBias = 0.008;
+            scene.add(sunLight);
 
-            const fillLight = new THREE.DirectionalLight(0xc2e6f5, 0.4);
-            fillLight.position.set(-1.2, 0.8, -1.0);
-            trackablesRoot.add(fillLight);
+            const rimFill = new THREE.DirectionalLight(0x9ecaff, 0.35);
+            rimFill.position.set(-0.6, 0.4, -0.5);
+            scene.add(rimFill);
 
-            // DeviceOrientationControls for mobile gyroscope tracking
-            try {
-                if (typeof THREE.DeviceOrientationControls === 'function') {
+            // Mobile Visual-Inertial Orientation Controls
+            if (typeof THREE.DeviceOrientationControls !== 'undefined') {
+                try {
                     controls = new THREE.DeviceOrientationControls(camera);
+                } catch (e) {
+                    console.warn('DeviceOrientationControls fallback active:', e);
                 }
-            } catch (err) {
-                console.warn('DeviceOrientationControls not initialized:', err);
-                controls = null;
             }
 
-            // Build reusable 3D Park Portal & Frisbee templates
+            // Build High-Detail 3D Park Portal Template & Frisbee
             targetTemplateMesh = buildTargetTemplate();
             frisbeeMesh = buildFrisbeeMesh();
             frisbeeMesh.visible = false;
@@ -522,144 +750,40 @@
                 camera.updateProjectionMatrix();
                 renderer.setSize(window.innerWidth, window.innerHeight);
             });
-
-            lastTime = performance.now();
-            requestAnimationFrame(animate);
         }
 
         // ============================================================
-        // 3. 3D SCOREBOARD TEXTURE FOR PINK-TOPPED PURPLE BLOCK
+        // 4. HIGH-DETAIL 3D PARK ENVIRONMENT, CAVITY & OCCLUDER BOX
         // ============================================================
-        function createBlockScoreboardTexture() {
-            scoreCanvas = document.createElement('canvas');
-            scoreCanvas.width = 512;
-            scoreCanvas.height = 256;
-            scoreCtx = scoreCanvas.getContext('2d');
-            scoreTexture = new THREE.CanvasTexture(scoreCanvas);
-            scoreTexture.encoding = THREE.sRGBEncoding;
-            if (renderer && renderer.capabilities) {
-                scoreTexture.anisotropy = renderer.capabilities.getMaxAnisotropy();
-            }
-            updateBlockScoreboard(0);
-            return scoreTexture;
-        }
-
-        function updateBlockScoreboard(newScore) {
-            if (!scoreCtx || !scoreCanvas || !scoreTexture) return;
-
-            // Deep plum-purple front face matching reference renders
-            scoreCtx.fillStyle = '#5C184A';
-            scoreCtx.fillRect(0, 0, scoreCanvas.width, scoreCanvas.height);
-
-            // Crisp recessed scoreboard panel
-            scoreCtx.fillStyle = '#2B0D27';
-            scoreCtx.strokeStyle = '#F9B8DC';
-            scoreCtx.lineWidth = 10;
-            scoreCtx.fillRect(28, 22, scoreCanvas.width - 56, scoreCanvas.height - 44);
-            scoreCtx.strokeRect(28, 22, scoreCanvas.width - 56, scoreCanvas.height - 44);
-
-            // Label
-            scoreCtx.fillStyle = '#FFD9EE';
-            scoreCtx.font = 'bold 40px sans-serif';
-            scoreCtx.textAlign = 'center';
-            scoreCtx.textBaseline = 'middle';
-            scoreCtx.fillText('POINTS', scoreCanvas.width / 2, 74);
-
-            // Numeric Score starting at "0"
-            scoreCtx.fillStyle = '#74ED63';
-            scoreCtx.font = 'bold 116px sans-serif';
-            scoreCtx.fillText(String(newScore), scoreCanvas.width / 2, 162);
-
-            scoreTexture.needsUpdate = true;
-        }
-
-        // ============================================================
-        // 4. BUILD 3D PARK ENVIRONMENT + LIGHT-BLUE CAVITY + OCCLUDER BOX
-        // ============================================================
-        function getMaxTextureAnisotropy() {
-            return (renderer && renderer.capabilities) ? Math.min(renderer.capabilities.getMaxAnisotropy(), 16) : 4;
-        }
-
         function createGrassTexture() {
             const c = document.createElement('canvas');
             c.width = 512;
             c.height = 512;
             const ctx = c.getContext('2d');
 
-            // Rich organic lawn base gradient
-            ctx.fillStyle = '#4B8625';
+            ctx.fillStyle = '#5da434';
             ctx.fillRect(0, 0, 512, 512);
 
-            // Soft dappled moss & sunlit patches
-            const patchColors = ['rgba(45, 92, 22, 0.35)', 'rgba(118, 178, 66, 0.32)', 'rgba(170, 212, 114, 0.25)', 'rgba(32, 68, 16, 0.30)'];
-            for (let i = 0; i < 220; i++) {
-                const px = Math.abs((Math.sin(i * 19.19) * 43758.5453) % 1) * 512;
-                const py = Math.abs((Math.sin(i * 91.73) * 24634.6345) % 1) * 512;
-                const r = 10 + (i % 24);
-                ctx.fillStyle = patchColors[i % patchColors.length];
+            // Mottled sunlit + shaded grass clusters matching reference renders
+            const palette = ['#447d23', '#52932b', '#6cb83d', '#86cc50', '#a7de72', '#35661a'];
+            for (let i = 0; i < 6500; i++) {
+                ctx.fillStyle = palette[(Math.random() * palette.length) | 0];
+                const x = Math.random() * 512;
+                const y = Math.random() * 512;
+                const r = 1.5 + Math.random() * 4.5;
                 ctx.beginPath();
-                ctx.arc(px, py, r, 0, Math.PI * 2);
+                ctx.arc(x, y, r, 0, Math.PI * 2);
                 ctx.fill();
             }
 
-            // Thousands of fine grass blade strokes for crisp close-up detail
-            const bladeTones = ['#2F5E17', '#447E22', '#5FA031', '#7EC048', '#A5DA6F', '#D8EAC0'];
-            for (let i = 0; i < 11000; i++) {
-                const px = Math.abs((Math.sin(i * 12.9898) * 43758.5453) % 1) * 512;
-                const py = Math.abs((Math.sin(i * 78.233) * 43758.5453) % 1) * 512;
-                const len = 3 + (i % 6);
-                const angle = ((i % 7) - 3) * 0.22;
-                ctx.strokeStyle = bladeTones[i % bladeTones.length];
-                ctx.lineWidth = 1.25;
-                ctx.beginPath();
-                ctx.moveTo(px, py);
-                ctx.lineTo(px + Math.sin(angle) * len, py - Math.cos(angle) * len);
-                ctx.stroke();
-            }
+            // Crisp pale outer border trim seen along the diorama edge in reference renders
+            ctx.strokeStyle = '#d7e6c9';
+            ctx.lineWidth = 10;
+            ctx.strokeRect(5, 5, 502, 502);
 
             const tex = new THREE.CanvasTexture(c);
-            tex.wrapS = THREE.RepeatWrapping;
-            tex.wrapT = THREE.RepeatWrapping;
-            tex.repeat.set(1.5, 2.0);
             tex.encoding = THREE.sRGBEncoding;
-            tex.anisotropy = getMaxTextureAnisotropy();
-            return tex;
-        }
-
-        function createPathTexture() {
-            const c = document.createElement('canvas');
-            c.width = 512;
-            c.height = 512;
-            const ctx = c.getContext('2d');
-
-            // Smooth pale cream concrete base
-            ctx.fillStyle = '#EFECE4';
-            ctx.fillRect(0, 0, 512, 512);
-
-            // Subtle aggregate speckles
-            for (let i = 0; i < 3200; i++) {
-                const px = Math.abs((Math.sin(i * 17.31) * 43758.5453) % 1) * 512;
-                const py = Math.abs((Math.sin(i * 53.17) * 43758.5453) % 1) * 512;
-                ctx.fillStyle = (i % 2 === 0) ? 'rgba(180, 174, 162, 0.24)' : 'rgba(255, 255, 250, 0.35)';
-                ctx.fillRect(px, py, 2, 2);
-            }
-
-            // Subtle sidewalk slab joint grid matching topview.jpg
-            ctx.strokeStyle = 'rgba(165, 160, 150, 0.28)';
-            ctx.lineWidth = 2;
-            for (let y = 0; y < 512; y += 64) {
-                ctx.beginPath();
-                ctx.moveTo(0, y);
-                ctx.lineTo(512, y);
-                ctx.stroke();
-            }
-
-            const tex = new THREE.CanvasTexture(c);
-            tex.wrapS = THREE.RepeatWrapping;
-            tex.wrapT = THREE.RepeatWrapping;
-            tex.repeat.set(3, 3);
-            tex.encoding = THREE.sRGBEncoding;
-            tex.anisotropy = getMaxTextureAnisotropy();
+            tex.anisotropy = 8;
             return tex;
         }
 
@@ -668,727 +792,632 @@
             c.width = 256;
             c.height = 256;
             const ctx = c.getContext('2d');
-
-            // Smooth vertical mossy-olive gradient matching reference trunks
-            const grad = ctx.createLinearGradient(0, 256, 0, 0);
-            grad.addColorStop(0, '#364A1C');
-            grad.addColorStop(0.55, '#4E6728');
-            grad.addColorStop(1, '#6C8737');
-            ctx.fillStyle = grad;
+            ctx.fillStyle = '#475c24';
             ctx.fillRect(0, 0, 256, 256);
 
-            // Subtle vertical mossy bark fibers
-            for (let i = 0; i < 650; i++) {
-                const px = Math.abs((Math.sin(i * 29.11) * 43758.5453) % 1) * 256;
-                const py = Math.abs((Math.sin(i * 61.47) * 43758.5453) % 1) * 256;
-                ctx.fillStyle = (i % 3 === 0) ? 'rgba(32, 46, 14, 0.25)' : 'rgba(128, 156, 68, 0.18)';
-                ctx.fillRect(px, py, 2, 12 + (i % 18));
+            for (let i = 0; i < 320; i++) {
+                ctx.fillStyle = i % 2 === 0 ? 'rgba(96, 126, 44, 0.35)' : 'rgba(38, 52, 18, 0.35)';
+                ctx.fillRect(Math.random() * 256, Math.random() * 256, 4 + Math.random() * 8, 22 + Math.random() * 45);
             }
 
             const tex = new THREE.CanvasTexture(c);
-            tex.wrapS = THREE.RepeatWrapping;
-            tex.wrapT = THREE.ClampToEdgeWrapping;
             tex.encoding = THREE.sRGBEncoding;
-            tex.anisotropy = getMaxTextureAnisotropy();
+            tex.wrapS = THREE.RepeatWrapping;
+            tex.wrapT = THREE.RepeatWrapping;
             return tex;
         }
 
-        // Smooth tapered organic trunk/branch geometry along a 3D curve (no blocky seams)
-        function createTaperedBranchGeometry(curve, tubularSegments, radialSegments, rStart, rEnd, flareFactor) {
-            const frames = curve.computeFrenetFrames(tubularSegments, false);
-            const positions = [];
-            const normals = [];
-            const uvs = [];
-            const indices = [];
-            const P = new THREE.Vector3();
-            const N = new THREE.Vector3();
-            const vertex = new THREE.Vector3();
-            const rootFlare = flareFactor || 0;
+        function updateBlockScoreboard(points) {
+            if (!scoreCtx || !scoreCanvas) return;
+            const ctx = scoreCtx;
+            const w = scoreCanvas.width;
+            const h = scoreCanvas.height;
 
-            for (let i = 0; i <= tubularSegments; i++) {
-                const u = i / tubularSegments;
-                curve.getPointAt(u, P);
-                const flare = Math.pow(1 - u, 3.2) * rStart * rootFlare;
-                const radius = THREE.MathUtils.lerp(rStart, rEnd, u) + flare;
+            // Rich plum/purple front face matching reference block
+            const grad = ctx.createLinearGradient(0, 0, 0, h);
+            grad.addColorStop(0, '#72235c');
+            grad.addColorStop(1, '#4f1540');
+            ctx.fillStyle = grad;
+            ctx.fillRect(0, 0, w, h);
 
-                const normal = frames.normals[i];
-                const binormal = frames.binormals[i];
+            // Subtle crisp border accent
+            ctx.strokeStyle = '#f9b8df';
+            ctx.lineWidth = 8;
+            ctx.strokeRect(10, 10, w - 20, h - 20);
 
-                for (let j = 0; j <= radialSegments; j++) {
-                    const v = (j / radialSegments) * Math.PI * 2;
-                    const sin = Math.sin(v);
-                    const cos = -Math.cos(v);
+            // Score Label & Numeric Readout (Starts at "0")
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillStyle = '#ffd5ef';
+            ctx.font = 'bold 46px Arial, sans-serif';
+            ctx.fillText('POINTS', w / 2, h * 0.28);
 
-                    N.x = cos * normal.x + sin * binormal.x;
-                    N.y = cos * normal.y + sin * binormal.y;
-                    N.z = cos * normal.z + sin * binormal.z;
-                    N.normalize();
+            ctx.fillStyle = '#ffffff';
+            ctx.font = 'bold 124px Arial, sans-serif';
+            ctx.fillText(String(points), w / 2, h * 0.68);
 
-                    vertex.x = P.x + radius * N.x;
-                    vertex.y = P.y + radius * N.y;
-                    vertex.z = P.z + radius * N.z;
-
-                    positions.push(vertex.x, vertex.y, vertex.z);
-                    normals.push(N.x, N.y, N.z);
-                    uvs.push(j / radialSegments, u);
-                }
-            }
-
-            for (let j = 1; j <= tubularSegments; j++) {
-                for (let i = 1; i <= radialSegments; i++) {
-                    const a = (radialSegments + 1) * (j - 1) + (i - 1);
-                    const b = (radialSegments + 1) * j + (i - 1);
-                    const c = (radialSegments + 1) * j + i;
-                    const d = (radialSegments + 1) * (j - 1) + i;
-                    indices.push(a, b, d);
-                    indices.push(b, c, d);
-                }
-            }
-
-            const geom = new THREE.BufferGeometry();
-            geom.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-            geom.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
-            geom.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-            geom.setIndex(indices);
-            geom.computeVertexNormals();
-            return geom;
-        }
-
-        // Pointed organic leaf blade geometry for high-detail instanced foliage canopies
-        function createLeafBladeGeometry() {
-            const shape = new THREE.Shape();
-            shape.moveTo(0, -0.0042);
-            shape.quadraticCurveTo(0.0028, -0.0005, 0, 0.0048);
-            shape.quadraticCurveTo(-0.0028, -0.0005, 0, -0.0042);
-            const geom = new THREE.ShapeGeometry(shape, 3);
-            geom.computeVertexNormals();
-            return geom;
+            if (scoreTexture) scoreTexture.needsUpdate = true;
         }
 
         function buildTargetTemplate() {
             const root = new THREE.Group();
-            root.name = 'portal-root';
+            root.name = 'target-portal-root';
 
-            // 1:1 cavity dimensions matching the exact width and height of the 3D park environment
-            const cavityW = DIORAMA_WIDTH_M;  // 0.2159m
-            const cavityH = DIORAMA_DEPTH_M;  // 0.2794m
-            const cavityD = DIORAMA_DEPTH_M;  // 0.2794m recessed depth into the wall
-
-            // Pivot centered at (0, 0, 0) on the front opening so it locks to the reticle center
+            // Pivot centered at the exact geometric middle of the front opening (z = 0)
             const pivot = new THREE.Group();
             pivot.name = 'portal-center-pivot';
             root.add(pivot);
 
-            // ------------------------------------------------------------
-            // A. Crisp Non-Coplanar Depth-Occluder Shell (Zero Z-Fighting / No Pixelation)
-            // Separated cleanly outward by 8mm from the light-blue interior cavity planes
-            // ------------------------------------------------------------
+            const W = DIORAMA_WIDTH_M;
+            const D = DIORAMA_DEPTH_M;
+            const H = CAVITY_HEIGHT_M;
+            const halfW = W / 2;
+            const halfH = H / 2;
+
+            // --------------------------------------------------------
+            // A. INVISIBLE DEPTH-OCCLUDER SHELL (renderOrder = 0)
+            // Strictly separated 8mm outside the cavity walls to prevent Z-fighting / pixelation
+            // --------------------------------------------------------
             const occluderMat = new THREE.MeshBasicMaterial({
                 colorWrite: false,
                 depthWrite: true,
+                depthTest: true,
                 side: THREE.FrontSide,
                 polygonOffset: true,
                 polygonOffsetFactor: 1,
                 polygonOffsetUnits: 1
             });
 
-            const occGap = 0.008;
-            const occW = cavityW + occGap * 2;
-            const occH = cavityH + occGap * 2;
-            const occD = cavityD + occGap;
+            const occluderGroup = new THREE.Group();
+            occluderGroup.name = 'occluder-box';
+            const pad = 0.008; // 8mm separation eliminates coplanar Z-fighting
+            const oW = W + pad * 2;
+            const oH = H + pad * 2;
+            const oD = D + pad;
 
-            const addOccluderPlane = (w, h, px, py, pz, rx, ry) => {
-                const plane = new THREE.Mesh(new THREE.PlaneGeometry(w, h), occluderMat);
-                plane.position.set(px, py, pz);
-                plane.rotation.set(rx, ry, 0);
-                plane.renderOrder = 0;
-                plane.frustumCulled = false;
-                pivot.add(plane);
-            };
+            // Outer 5-sided sleeve behind the front portal plane (open at z = 0)
+            const backOcc = new THREE.Mesh(new THREE.PlaneGeometry(oW, oH), occluderMat);
+            backOcc.position.set(0, 0, -oD);
+            backOcc.rotation.y = Math.PI;
+            occluderGroup.add(backOcc);
 
-            // 5 outward-facing outer shell planes strictly outside the interior cavity
-            addOccluderPlane(occD, occH, -(cavityW / 2 + occGap), 0, -occD / 2, 0, -Math.PI / 2); // Left outer
-            addOccluderPlane(occD, occH,  (cavityW / 2 + occGap), 0, -occD / 2, 0,  Math.PI / 2); // Right outer
-            addOccluderPlane(occW, occD, 0,  (cavityH / 2 + occGap), -occD / 2, -Math.PI / 2, 0); // Top outer
-            addOccluderPlane(occW, occD, 0, -(cavityH / 2 + occGap), -occD / 2,  Math.PI / 2, 0); // Bottom outer
-            addOccluderPlane(occW, occH, 0, 0, -(cavityD + occGap), 0, Math.PI);                  // Back outer
+            const leftOcc = new THREE.Mesh(new THREE.PlaneGeometry(oD, oH), occluderMat);
+            leftOcc.position.set(-oW / 2, 0, -oD / 2);
+            leftOcc.rotation.y = -Math.PI / 2;
+            occluderGroup.add(leftOcc);
 
-            // Front perimeter seal strips bridging the 8mm gap at z = 0 so edges stay razor-sharp from oblique angles
-            addOccluderPlane(occW, occGap, 0,  (cavityH / 2 + occGap / 2), 0, 0, 0); // Top front rim
-            addOccluderPlane(occW, occGap, 0, -(cavityH / 2 + occGap / 2), 0, 0, 0); // Bottom front rim
-            addOccluderPlane(occGap, cavityH, -(cavityW / 2 + occGap / 2), 0, 0, 0, 0); // Left front rim
-            addOccluderPlane(occGap, cavityH,  (cavityW / 2 + occGap / 2), 0, 0, 0, 0); // Right front rim
+            const rightOcc = new THREE.Mesh(new THREE.PlaneGeometry(oD, oH), occluderMat);
+            rightOcc.position.set(oW / 2, 0, -oD / 2);
+            rightOcc.rotation.y = Math.PI / 2;
+            occluderGroup.add(rightOcc);
 
-            // ------------------------------------------------------------
-            // B. Smooth Light-Blue Recessed Portal Cavity Interior
-            // ------------------------------------------------------------
-            const wallBlueMat = new THREE.MeshStandardMaterial({ color: 0xadd8e6, roughness: 0.85, metalness: 0.04 });
-            const ceilingBlueMat = new THREE.MeshStandardMaterial({ color: 0xc2e6f5, roughness: 0.85, metalness: 0.04 });
-            const floorBlueMat = new THREE.MeshStandardMaterial({ color: 0x96cbe0, roughness: 0.9, metalness: 0.04 });
+            const topOcc = new THREE.Mesh(new THREE.PlaneGeometry(oW, oD), occluderMat);
+            topOcc.position.set(0, oH / 2, -oD / 2);
+            topOcc.rotation.x = -Math.PI / 2;
+            occluderGroup.add(topOcc);
 
-            const addCavityPlane = (w, h, mat, px, py, pz, rx, ry, receiveShadow) => {
-                const plane = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
-                plane.position.set(px, py, pz);
-                plane.rotation.set(rx, ry, 0);
-                plane.receiveShadow = !!receiveShadow;
-                plane.renderOrder = 1;
-                plane.frustumCulled = false;
-                pivot.add(plane);
-            };
+            const bottomOcc = new THREE.Mesh(new THREE.PlaneGeometry(oW, oD), occluderMat);
+            bottomOcc.position.set(0, -oH / 2, -oD / 2);
+            bottomOcc.rotation.x = Math.PI / 2;
+            occluderGroup.add(bottomOcc);
 
-            addCavityPlane(cavityW, cavityH, wallBlueMat, 0, 0, -cavityD, 0, 0, true);
-            addCavityPlane(cavityD, cavityH, wallBlueMat, -cavityW / 2, 0, -cavityD / 2, 0, Math.PI / 2, true);
-            addCavityPlane(cavityD, cavityH, wallBlueMat,  cavityW / 2, 0, -cavityD / 2, 0, -Math.PI / 2, true);
-            addCavityPlane(cavityW, cavityD, ceilingBlueMat, 0,  cavityH / 2, -cavityD / 2, Math.PI / 2, 0, false);
-            addCavityPlane(cavityW, cavityD, floorBlueMat,   0, -cavityH / 2, -cavityD / 2, -Math.PI / 2, 0, false);
+            // Front perimeter seal strips around the portal opening so side/top views stay cleanly masked
+            const collar = 0.14;
+            const topSeal = new THREE.Mesh(new THREE.PlaneGeometry(W + collar * 2, collar), occluderMat);
+            topSeal.position.set(0, halfH + collar / 2, 0.0005);
+            occluderGroup.add(topSeal);
 
-            // ------------------------------------------------------------
-            // C. High-Detail 3D Park Environment Matched to Reference Renders
-            // ------------------------------------------------------------
+            const botSeal = new THREE.Mesh(new THREE.PlaneGeometry(W + collar * 2, collar), occluderMat);
+            botSeal.position.set(0, -(halfH + collar / 2), 0.0005);
+            occluderGroup.add(botSeal);
+
+            const leftSeal = new THREE.Mesh(new THREE.PlaneGeometry(collar, H), occluderMat);
+            leftSeal.position.set(-(halfW + collar / 2), 0, 0.0005);
+            occluderGroup.add(leftSeal);
+
+            const rightSeal = new THREE.Mesh(new THREE.PlaneGeometry(collar, H), occluderMat);
+            rightSeal.position.set(halfW + collar / 2, 0, 0.0005);
+            occluderGroup.add(rightSeal);
+
+            occluderGroup.traverse(obj => {
+                if (obj.isMesh) {
+                    obj.renderOrder = 0;
+                    obj.frustumCulled = false;
+                }
+            });
+            pivot.add(occluderGroup);
+
+            // --------------------------------------------------------
+            // B. LIGHT-BLUE RECESSED PORTAL CAVITY (renderOrder = 1)
+            // --------------------------------------------------------
+            const cavityMat = new THREE.MeshStandardMaterial({
+                color: 0x99d6f7,
+                roughness: 0.92,
+                metalness: 0.0,
+                side: THREE.FrontSide
+            });
+
+            const cavityGroup = new THREE.Group();
+            cavityGroup.name = 'light-blue-cavity';
+
+            const backWall = new THREE.Mesh(new THREE.PlaneGeometry(W, H), cavityMat);
+            backWall.position.set(0, 0, -D);
+            cavityGroup.add(backWall);
+
+            const leftWall = new THREE.Mesh(new THREE.PlaneGeometry(D, H), cavityMat);
+            leftWall.position.set(-halfW, 0, -D / 2);
+            leftWall.rotation.y = Math.PI / 2;
+            cavityGroup.add(leftWall);
+
+            const rightWall = new THREE.Mesh(new THREE.PlaneGeometry(D, H), cavityMat);
+            rightWall.position.set(halfW, 0, -D / 2);
+            rightWall.rotation.y = -Math.PI / 2;
+            cavityGroup.add(rightWall);
+
+            const ceilingWall = new THREE.Mesh(new THREE.PlaneGeometry(W, D), cavityMat);
+            ceilingWall.position.set(0, halfH, -D / 2);
+            ceilingWall.rotation.x = Math.PI / 2;
+            cavityGroup.add(ceilingWall);
+
+            const floorCavity = new THREE.Mesh(new THREE.PlaneGeometry(W, D), cavityMat);
+            floorCavity.position.set(0, -halfH, -D / 2);
+            floorCavity.rotation.x = -Math.PI / 2;
+            cavityGroup.add(floorCavity);
+
+            cavityGroup.traverse(obj => {
+                if (obj.isMesh) {
+                    obj.receiveShadow = true;
+                    obj.renderOrder = 1;
+                    obj.frustumCulled = false;
+                }
+            });
+            pivot.add(cavityGroup);
+
+            // --------------------------------------------------------
+            // C. HIGH-DETAIL 3D PARK DIORAMA (renderOrder = 2)
+            // Matched to frontview, backview, topview & 45-degree reference renders
+            // --------------------------------------------------------
             const parkGroup = new THREE.Group();
             parkGroup.name = 'park-environment';
-            const baseThickness = 0.007;
-            // Elevated 1.5mm above subFloor to guarantee zero bottom Z-fighting
-            const floorY = -cavityH / 2 + baseThickness / 2 + 0.0015;
-            parkGroup.position.set(0, floorY, -cavityD / 2);
+            const floorY = -halfH + 0.012;
+            parkGroup.position.set(0, floorY, -D / 2);
             pivot.add(parkGroup);
 
-            // 1. Lush Textured Grass Base Slab with Pale Edge Trim (matches backview.jpg & 45degreeLeftBack.jpg)
+            // 1. Lush Mottled Grass Base
             const grassTex = createGrassTexture();
-            const grassTopMat = new THREE.MeshStandardMaterial({ map: grassTex, roughness: 0.94, metalness: 0.02 });
-            const grassEdgeMat = new THREE.MeshStandardMaterial({ color: 0xDFE6D4, roughness: 0.95 });
-            const slabW = cavityW - 0.003;
-            const slabD = cavityD - 0.003;
-            const grassBase = new THREE.Mesh(
-                new THREE.BoxGeometry(slabW, baseThickness, slabD),
-                [grassEdgeMat, grassEdgeMat, grassTopMat, grassEdgeMat, grassEdgeMat, grassEdgeMat]
-            );
+            const baseGeo = new THREE.BoxGeometry(W - 0.004, 0.007, D - 0.004);
+            const baseMat = new THREE.MeshStandardMaterial({
+                map: grassTex,
+                roughness: 0.92,
+                metalness: 0.0
+            });
+            const grassBase = new THREE.Mesh(baseGeo, baseMat);
+            grassBase.position.y = -0.0035;
             grassBase.receiveShadow = true;
             parkGroup.add(grassBase);
 
-            const groundTopY = baseThickness / 2;
-
-            // 2. Curved U-Shaped Concrete Walkway with Paving Lines & Subtle Bevel (matches topview.jpg)
-            const pathTex = createPathTexture();
-            const pathMat = new THREE.MeshStandardMaterial({ map: pathTex, color: 0xF3F0E8, roughness: 0.86, metalness: 0.02 });
-            const pathCurvePoints = [
-                new THREE.Vector3( 0.099, 0,  0.006),
-                new THREE.Vector3( 0.075, 0,  0.036),
-                new THREE.Vector3( 0.042, 0,  0.066),
-                new THREE.Vector3(-0.006, 0,  0.073),
-                new THREE.Vector3(-0.056, 0,  0.056),
-                new THREE.Vector3(-0.084, 0,  0.020),
-                new THREE.Vector3(-0.092, 0, -0.022)
-            ];
-            const pathCurve = new THREE.CatmullRomCurve3(pathCurvePoints);
-            const pathSamples = 36;
-            const pathHalfW = 0.0145;
-            const pathShape = new THREE.Shape();
-            const leftEdge = [];
-            const rightEdge = [];
-            const pathCenterSamples = [];
-
-            for (let i = 0; i <= pathSamples; i++) {
-                const t = i / pathSamples;
-                const pt = pathCurve.getPoint(t);
-                pathCenterSamples.push(pt);
-                const tan = pathCurve.getTangent(t).normalize();
-                const nx = -tan.z;
-                const nz = tan.x;
-                leftEdge.push(new THREE.Vector2(pt.x + nx * pathHalfW, -(pt.z + nz * pathHalfW)));
-                rightEdge.push(new THREE.Vector2(pt.x - nx * pathHalfW, -(pt.z - nz * pathHalfW)));
+            // 2. Curved U-Shaped Off-White Concrete Walkway
+            const pathCurve = new THREE.CatmullRomCurve3([
+                new THREE.Vector3(W * 0.48, 0.001, -D * 0.04),
+                new THREE.Vector3(W * 0.34, 0.001, D * 0.14),
+                new THREE.Vector3(W * 0.12, 0.001, D * 0.25),
+                new THREE.Vector3(-W * 0.14, 0.001, D * 0.24),
+                new THREE.Vector3(-W * 0.34, 0.001, D * 0.14),
+                new THREE.Vector3(-W * 0.44, 0.001, D * 0.02)
+            ]);
+            const pathSamples = pathCurve.getPoints(36);
+            const pathHalfW = 0.0155;
+            const leftPts = [];
+            const rightPts = [];
+            for (let i = 0; i < pathSamples.length; i++) {
+                const p = pathSamples[i];
+                const prev = pathSamples[Math.max(0, i - 1)];
+                const next = pathSamples[Math.min(pathSamples.length - 1, i + 1)];
+                const tx = next.x - prev.x;
+                const tz = next.z - prev.z;
+                const len = Math.hypot(tx, tz) || 1;
+                const nx = -tz / len;
+                const nz = tx / len;
+                leftPts.push(new THREE.Vector2(p.x + nx * pathHalfW, -(p.z + nz * pathHalfW)));
+                rightPts.push(new THREE.Vector2(p.x - nx * pathHalfW, -(p.z - nz * pathHalfW)));
             }
-            pathShape.moveTo(leftEdge[0].x, leftEdge[0].y);
-            for (let i = 1; i < leftEdge.length; i++) pathShape.lineTo(leftEdge[i].x, leftEdge[i].y);
-            for (let i = rightEdge.length - 1; i >= 0; i--) pathShape.lineTo(rightEdge[i].x, rightEdge[i].y);
+            const pathShape = new THREE.Shape();
+            pathShape.moveTo(leftPts[0].x, leftPts[0].y);
+            for (let i = 1; i < leftPts.length; i++) pathShape.lineTo(leftPts[i].x, leftPts[i].y);
+            for (let i = rightPts.length - 1; i >= 0; i--) pathShape.lineTo(rightPts[i].x, rightPts[i].y);
             pathShape.closePath();
 
-            const pathGeom = new THREE.ExtrudeGeometry(pathShape, {
-                depth: 0.0018,
+            const pathGeo = new THREE.ExtrudeGeometry(pathShape, {
+                depth: 0.0022,
                 bevelEnabled: true,
                 bevelThickness: 0.0005,
-                bevelSize: 0.0006,
+                bevelSize: 0.0005,
                 bevelSegments: 2
             });
-            pathGeom.rotateX(-Math.PI / 2);
-            const pathMesh = new THREE.Mesh(pathGeom, pathMat);
-            pathMesh.position.y = groundTopY + 0.0005;
+            pathGeo.rotateX(-Math.PI / 2);
+            const pathMat = new THREE.MeshStandardMaterial({
+                color: 0xebe9de,
+                roughness: 0.85,
+                metalness: 0.02
+            });
+            const pathMesh = new THREE.Mesh(pathGeo, pathMat);
+            pathMesh.position.y = 0.0004;
             pathMesh.receiveShadow = true;
             parkGroup.add(pathMesh);
 
-            // 3. Instanced 3D Fluffy Grass Tufts Across the Lawn (skips walkway & scoreboard block)
+            // 3. Instanced Fluffy 3D Grass Tufts (~850 blades routed around walkway)
             const tuftCount = 850;
-            const tuftGeom = new THREE.ConeGeometry(0.0018, 0.0062, 3);
-            tuftGeom.translate(0, 0.0031, 0);
-            const tuftMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.92, flatShading: true });
-            const grassTufts = new THREE.InstancedMesh(tuftGeom, tuftMat, tuftCount);
-            grassTufts.receiveShadow = true;
-            grassTufts.frustumCulled = false;
-
+            const tuftGeo = new THREE.ConeGeometry(0.0024, 0.0075, 4);
+            tuftGeo.translate(0, 0.0037, 0);
+            const tuftMat = new THREE.MeshStandardMaterial({ roughness: 0.88, metalness: 0.0 });
+            const grassTufts = new THREE.InstancedMesh(tuftGeo, tuftMat, tuftCount);
             const dummy = new THREE.Object3D();
-            const colorTmp = new THREE.Color();
-            const grassPalette = [0x3B701C, 0x4E8E27, 0x67AC38, 0x84C74F, 0xA8DC6D, 0xD2E6B5];
+            const cColor = new THREE.Color();
+            const grassColors = [0x4c8a27, 0x62aa35, 0x7bc247, 0x97d65f, 0x3b711c];
             let placedTufts = 0;
-
-            for (let i = 0; i < 2400 && placedTufts < tuftCount; i++) {
-                const rx = ((Math.sin(i * 12.9898 + 1.3) * 43758.5453) % 1);
-                const rz = ((Math.sin(i * 78.233 + 4.7) * 24634.6345) % 1);
-                const gx = (Math.abs(rx) - 0.5) * (slabW - 0.008);
-                const gz = (Math.abs(rz) - 0.5) * (slabD - 0.008);
-
-                // Skip front-left scoreboard block area
-                if (gx < -0.012 && gz > 0.104) continue;
-
-                // Skip concrete walkway strip
-                let onPath = false;
-                for (let p = 0; p < pathCenterSamples.length; p += 2) {
-                    const dx = gx - pathCenterSamples[p].x;
-                    const dz = gz - pathCenterSamples[p].z;
-                    if (dx * dx + dz * dz < (pathHalfW + 0.003) * (pathHalfW + 0.003)) {
-                        onPath = true;
+            let attempts = 0;
+            while (placedTufts < tuftCount && attempts < tuftCount * 4) {
+                attempts++;
+                const gx = (Math.random() - 0.5) * (W - 0.012);
+                const gz = (Math.random() - 0.5) * (D - 0.012);
+                // Keep walkway clear of tall grass blades
+                let nearPath = false;
+                for (let s = 0; s < pathSamples.length; s += 3) {
+                    if (Math.hypot(gx - pathSamples[s].x, gz - pathSamples[s].z) < pathHalfW + 0.004) {
+                        nearPath = true;
                         break;
                     }
                 }
-                if (onPath) continue;
-
-                const hScale = 0.65 + ((i * 37) % 10) * 0.09;
-                dummy.position.set(gx, groundTopY, gz);
-                dummy.rotation.set(
-                    (((i * 13) % 10) - 5) * 0.06,
-                    ((i * 29) % 628) * 0.01,
-                    (((i * 17) % 10) - 5) * 0.06
-                );
-                dummy.scale.set(0.8 + (i % 3) * 0.25, hScale, 0.8 + ((i + 1) % 3) * 0.25);
+                if (nearPath) continue;
+                dummy.position.set(gx, 0.0, gz);
+                dummy.rotation.set((Math.random() - 0.5) * 0.35, Math.random() * Math.PI * 2, (Math.random() - 0.5) * 0.35);
+                dummy.scale.set(0.8 + Math.random() * 0.6, 0.7 + Math.random() * 0.85, 0.8 + Math.random() * 0.6);
                 dummy.updateMatrix();
                 grassTufts.setMatrixAt(placedTufts, dummy.matrix);
-
-                // Slight pale-green border blades near slab edge like the reference renders
-                const nearEdge = Math.abs(gx) > slabW * 0.46 || Math.abs(gz) > slabD * 0.46;
-                colorTmp.setHex(nearEdge ? grassPalette[5] : grassPalette[i % 5]);
-                grassTufts.setColorAt(placedTufts, colorTmp);
+                cColor.setHex(grassColors[(Math.random() * grassColors.length) | 0]);
+                grassTufts.setColorAt(placedTufts, cColor);
                 placedTufts++;
             }
             grassTufts.count = placedTufts;
             grassTufts.instanceMatrix.needsUpdate = true;
             if (grassTufts.instanceColor) grassTufts.instanceColor.needsUpdate = true;
+            grassTufts.receiveShadow = true;
             parkGroup.add(grassTufts);
 
-            // 4. Front-Left Sleek Pink-Topped Purple Block with Live Scoreboard on Front Face (+z)
-            const blockW = 0.090;
-            const blockH = 0.034;
-            const blockD = 0.024;
-            const purpleSideMat = new THREE.MeshStandardMaterial({ color: 0x5C184A, roughness: 0.52, metalness: 0.06 });
-            const pinkTopMat = new THREE.MeshStandardMaterial({ color: 0xF9B8DC, roughness: 0.45, metalness: 0.04 });
-            const frontScoreMat = new THREE.MeshStandardMaterial({
-                map: createBlockScoreboardTexture(),
-                roughness: 0.45
-            });
+            // 4. Front-Left Pink-Topped Purple Scoreboard Block (starts at "0")
+            scoreCanvas = document.createElement('canvas');
+            scoreCanvas.width = 512;
+            scoreCanvas.height = 256;
+            scoreCtx = scoreCanvas.getContext('2d');
+            scoreTexture = new THREE.CanvasTexture(scoreCanvas);
+            scoreTexture.encoding = THREE.sRGBEncoding;
+            scoreTexture.anisotropy = 8;
+            updateBlockScoreboard(score);
 
-            const scoreBlock = new THREE.Mesh(
-                new THREE.BoxGeometry(blockW, blockH, blockD),
-                [purpleSideMat, purpleSideMat, pinkTopMat, purpleSideMat, frontScoreMat, purpleSideMat]
-            );
-            scoreBlock.name = 'pink-purple-score-block';
+            const blockW = 0.072;
+            const blockH = 0.032;
+            const blockD = 0.018;
+            const purpleSideMat = new THREE.MeshStandardMaterial({ color: 0x651c52, roughness: 0.55 });
+            const pinkTopMat = new THREE.MeshStandardMaterial({ color: 0xf7b2dc, roughness: 0.45 });
+            const scoreFrontMat = new THREE.MeshStandardMaterial({ map: scoreTexture, roughness: 0.4 });
+            const blockMats = [
+                purpleSideMat, // +x
+                purpleSideMat, // -x
+                pinkTopMat,    // +y (signature pink top)
+                purpleSideMat, // -y
+                scoreFrontMat, // +z (front face points scoreboard)
+                purpleSideMat  // -z
+            ];
+            const scoreBlock = new THREE.Mesh(new THREE.BoxGeometry(blockW, blockH, blockD), blockMats);
+            scoreBlock.name = 'scoreboard-block';
+            scoreBlock.position.set(-W * 0.31, -0.002, D * 0.475);
             scoreBlock.castShadow = true;
             scoreBlock.receiveShadow = true;
-            scoreBlock.position.set(
-                -cavityW / 2 + blockW / 2 + 0.004,
-                groundTopY + blockH / 2,
-                cavityD / 2 - blockD / 2 - 0.004
-            );
             parkGroup.add(scoreBlock);
 
-            // 5. Modern Dark-Mahogany Street Lamp Post (right curve of walkway, matches rigthsideview.jpg & 45degreeLeft.jpg)
+            // 5. Dark Mahogany Modern Street Lamp (Inner-Right Walkway Curve)
             const lampGroup = new THREE.Group();
-            lampGroup.name = 'park-lamp-post';
-            const lampMat = new THREE.MeshStandardMaterial({ color: 0x3D0F0A, roughness: 0.48, metalness: 0.25 });
-            const lampHeadAccentMat = new THREE.MeshStandardMaterial({ color: 0x5A2316, roughness: 0.5, metalness: 0.2 });
-            const lampLensMat = new THREE.MeshStandardMaterial({ color: 0xFFF3D1, emissive: 0xFFE6A3, emissiveIntensity: 0.45, roughness: 0.25 });
+            lampGroup.name = 'street-lamp';
+            lampGroup.position.set(W * 0.165, 0, D * 0.19);
+            lampGroup.rotation.y = -0.55;
+            const lampMat = new THREE.MeshStandardMaterial({ color: 0x3b0e08, roughness: 0.52, metalness: 0.25 });
 
-            const postH = 0.115;
-            const postBase = new THREE.Mesh(new THREE.BoxGeometry(0.0105, 0.004, 0.0105), lampMat);
-            postBase.position.y = 0.002;
-            postBase.castShadow = true;
-            lampGroup.add(postBase);
+            const lampFoot = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.005, 0.012), lampMat);
+            lampFoot.position.y = 0.0025;
+            lampGroup.add(lampFoot);
 
-            const post = new THREE.Mesh(new THREE.BoxGeometry(0.0072, postH, 0.0072), lampMat);
-            post.position.y = postH / 2;
-            post.castShadow = true;
-            post.receiveShadow = true;
-            lampGroup.add(post);
+            const lampPost = new THREE.Mesh(new THREE.BoxGeometry(0.0072, 0.094, 0.0072), lampMat);
+            lampPost.position.y = 0.047;
+            lampPost.castShadow = true;
+            lampGroup.add(lampPost);
 
-            // Cantilevered architectural luminaire hood
-            const lampHead = new THREE.Mesh(new THREE.BoxGeometry(0.0145, 0.0092, 0.023), lampHeadAccentMat);
-            lampHead.position.set(0, postH - 0.0048, -0.0085);
+            const lampHead = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.0085, 0.024), lampMat);
+            lampHead.position.set(0, 0.093, 0.007);
             lampHead.castShadow = true;
             lampGroup.add(lampHead);
 
-            // Small sensor cap nub on top of fixture (visible in rigthsideview.jpg & 45degreeLeft.jpg)
-            const lampCap = new THREE.Mesh(new THREE.BoxGeometry(0.0045, 0.0042, 0.0045), lampMat);
-            lampCap.position.set(0, postH + 0.0018, -0.004);
-            lampGroup.add(lampCap);
+            const sensorNub = new THREE.Mesh(new THREE.BoxGeometry(0.0045, 0.004, 0.0045), lampMat);
+            sensorNub.position.set(0, 0.099, 0.003);
+            lampGroup.add(sensorNub);
 
-            // Underside subtle light pane
-            const lampLens = new THREE.Mesh(new THREE.PlaneGeometry(0.010, 0.014), lampLensMat);
+            const lampLens = new THREE.Mesh(
+                new THREE.PlaneGeometry(0.011, 0.015),
+                new THREE.MeshBasicMaterial({ color: 0xfff0c2 })
+            );
             lampLens.rotation.x = Math.PI / 2;
-            lampLens.position.set(0, postH - 0.0096, -0.011);
+            lampLens.position.set(0, 0.0884, 0.008);
             lampGroup.add(lampLens);
-
-            lampGroup.position.set(0.036, groundTopY, 0.050);
-            lampGroup.rotation.y = 0.52;
             parkGroup.add(lampGroup);
 
-            // 6. Detailed Hollow-Rimmed Olive-Green Ribbed Trash Can (beside lamp post, matches topview.jpg & 45degreeLeft.jpg)
+            // 6. Olive-Green Ribbed Trash Can (Beside Street Lamp)
             const binGroup = new THREE.Group();
-            binGroup.name = 'park-trash-can';
-            const binMat = new THREE.MeshStandardMaterial({ color: 0x3A5A26, roughness: 0.58, metalness: 0.18 });
-            const binInnerMat = new THREE.MeshStandardMaterial({ color: 0x162410, roughness: 0.9 });
-            const binPadMat = new THREE.MeshStandardMaterial({ color: 0x2F665E, roughness: 0.85 });
+            binGroup.name = 'trash-can';
+            binGroup.position.set(W * 0.115, 0, D * 0.145);
+            const binMat = new THREE.MeshStandardMaterial({ color: 0x456322, roughness: 0.62, metalness: 0.12 });
+            const binInnerMat = new THREE.MeshStandardMaterial({ color: 0x1e2b10, roughness: 0.9 });
 
-            // Subtle slate-teal square pad visible beneath the bin in topview.jpg
-            const binPad = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.0016, 0.018), binPadMat);
-            binPad.position.set(0.002, 0.0008, 0.002);
-            binPad.rotation.y = 0.52;
-            binPad.receiveShadow = true;
-            binGroup.add(binPad);
-
-            const binBody = new THREE.Mesh(new THREE.CylinderGeometry(0.0086, 0.0078, 0.0195, 18, 1, true), binMat);
-            binBody.position.y = 0.0105;
+            const binBody = new THREE.Mesh(new THREE.CylinderGeometry(0.0075, 0.0066, 0.019, 18), binMat);
+            binBody.position.y = 0.0095;
             binBody.castShadow = true;
-            binBody.receiveShadow = true;
             binGroup.add(binBody);
 
-            // Dark recessed bin interior
-            const binCavity = new THREE.Mesh(new THREE.CylinderGeometry(0.0076, 0.0072, 0.018, 16), binInnerMat);
-            binCavity.position.y = 0.010;
-            binGroup.add(binCavity);
-
-            // Top rim & reinforcement bands
-            const binRim = new THREE.Mesh(new THREE.TorusGeometry(0.0085, 0.0014, 10, 20), binMat);
+            const binRim = new THREE.Mesh(new THREE.TorusGeometry(0.0075, 0.001, 8, 18), binMat);
             binRim.rotation.x = Math.PI / 2;
-            binRim.position.y = 0.020;
-            binRim.castShadow = true;
+            binRim.position.y = 0.019;
             binGroup.add(binRim);
 
-            const binMidBand = new THREE.Mesh(new THREE.TorusGeometry(0.0083, 0.0008, 8, 20), binMat);
-            binMidBand.rotation.x = Math.PI / 2;
-            binMidBand.position.y = 0.0115;
-            binGroup.add(binMidBand);
+            const binBand = new THREE.Mesh(new THREE.TorusGeometry(0.0072, 0.0007, 6, 18), binMat);
+            binBand.rotation.x = Math.PI / 2;
+            binBand.position.y = 0.011;
+            binGroup.add(binBand);
 
-            const binLowBand = new THREE.Mesh(new THREE.TorusGeometry(0.0080, 0.0008, 8, 20), binMat);
-            binLowBand.rotation.x = Math.PI / 2;
-            binLowBand.position.y = 0.0045;
-            binGroup.add(binLowBand);
-
-            binGroup.position.set(0.023, groundTopY, 0.041);
+            const binHole = new THREE.Mesh(new THREE.CircleGeometry(0.0066, 16), binInnerMat);
+            binHole.rotation.x = -Math.PI / 2;
+            binHole.position.y = 0.0192;
+            binGroup.add(binHole);
             parkGroup.add(binGroup);
 
-            // 7. High-Detail Purple-Topped Disc Golf Basket (center-left clearing, matches all reference angles)
+            // 7. Purple-Topped Disc Golf Basket (Center-Left Clearing)
             const basketGroup = new THREE.Group();
             basketGroup.name = 'disc-golf-basket';
-            basketGroup.position.set(-0.024, groundTopY, 0.002);
-            parkGroup.add(basketGroup);
+            basketGroup.position.set(-W * 0.075, 0, D * 0.015);
 
-            const poleMetalMat = new THREE.MeshStandardMaterial({ color: 0x3C424A, metalness: 0.72, roughness: 0.32 });
-            const wireMetalMat = new THREE.MeshStandardMaterial({ color: 0xC6CFD6, metalness: 0.78, roughness: 0.28 });
-            const purpleBandMat = new THREE.MeshStandardMaterial({ color: 0x6E4CE6, metalness: 0.22, roughness: 0.35 });
-            const chainMat = new THREE.MeshStandardMaterial({ color: 0xDDE4EA, metalness: 0.85, roughness: 0.22 });
+            const poleMat = new THREE.MeshStandardMaterial({ color: 0x353942, roughness: 0.4, metalness: 0.7 });
+            const wireMat = new THREE.MeshStandardMaterial({ color: 0xc2c8d2, roughness: 0.35, metalness: 0.75 });
+            const purpleCapMat = new THREE.MeshStandardMaterial({ color: 0x6f57d8, roughness: 0.38, metalness: 0.25 });
 
-            // Base ring + spokes + vertical pole
-            const baseRing = new THREE.Mesh(new THREE.TorusGeometry(0.011, 0.0012, 8, 20), poleMetalMat);
-            baseRing.rotation.x = Math.PI / 2;
-            baseRing.position.y = 0.0012;
-            baseRing.castShadow = true;
-            basketGroup.add(baseRing);
+            // Base & Center Pole
+            const bBase = new THREE.Mesh(new THREE.CylinderGeometry(0.0065, 0.0075, 0.0022, 16), poleMat);
+            bBase.position.y = 0.0011;
+            basketGroup.add(bBase);
 
-            const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.0018, 0.0020, 0.068, 12), poleMetalMat);
-            pole.position.y = 0.034;
-            pole.castShadow = true;
-            basketGroup.add(pole);
+            const bPole = new THREE.Mesh(new THREE.CylinderGeometry(0.0013, 0.0013, 0.044, 12), poleMat);
+            bPole.position.y = 0.022;
+            bPole.castShadow = true;
+            basketGroup.add(bPole);
 
-            // Catching tray (lower wire basket with angled flared cage ribs)
-            const trayHub = new THREE.Mesh(new THREE.CylinderGeometry(0.0125, 0.011, 0.0018, 18), poleMetalMat);
-            trayHub.position.y = 0.027;
-            trayHub.castShadow = true;
-            basketGroup.add(trayHub);
+            // Lower Catching Basket Tray & Radial Wire Ribs
+            const trayTopRing = new THREE.Mesh(new THREE.TorusGeometry(0.0105, 0.0007, 8, 20), poleMat);
+            trayTopRing.rotation.x = Math.PI / 2;
+            trayTopRing.position.y = 0.0235;
+            basketGroup.add(trayTopRing);
 
-            const trayLowerRim = new THREE.Mesh(new THREE.TorusGeometry(0.0125, 0.001, 8, 22), wireMetalMat);
-            trayLowerRim.rotation.x = Math.PI / 2;
-            trayLowerRim.position.y = 0.0275;
-            basketGroup.add(trayLowerRim);
+            const trayBotRing = new THREE.Mesh(new THREE.TorusGeometry(0.0078, 0.0006, 8, 20), poleMat);
+            trayBotRing.rotation.x = Math.PI / 2;
+            trayBotRing.position.y = 0.0175;
+            basketGroup.add(trayBotRing);
 
-            const trayUpperRim = new THREE.Mesh(new THREE.TorusGeometry(0.0172, 0.0014, 8, 24), wireMetalMat);
-            trayUpperRim.rotation.x = Math.PI / 2;
-            trayUpperRim.position.y = 0.0375;
-            trayUpperRim.castShadow = true;
-            basketGroup.add(trayUpperRim);
-
-            for (let i = 0; i < 12; i++) {
-                const angle = (i / 12) * Math.PI * 2;
-                const ribCurve = new THREE.LineCurve3(
-                    new THREE.Vector3(Math.cos(angle) * 0.0122, 0.0275, Math.sin(angle) * 0.0122),
-                    new THREE.Vector3(Math.cos(angle) * 0.0172, 0.0375, Math.sin(angle) * 0.0172)
-                );
-                const rib = new THREE.Mesh(new THREE.TubeGeometry(ribCurve, 2, 0.00065, 5, false), wireMetalMat);
+            for (let r = 0; r < 10; r++) {
+                const ang = (r / 10) * Math.PI * 2;
+                const rib = new THREE.Mesh(new THREE.CylinderGeometry(0.0004, 0.0004, 0.0068, 6), wireMat);
+                rib.position.set(Math.cos(ang) * 0.009, 0.0205, Math.sin(ang) * 0.009);
+                rib.rotation.z = Math.cos(ang) * 0.32;
+                rib.rotation.x = -Math.sin(ang) * 0.32;
                 basketGroup.add(rib);
             }
 
-            // Prominent Purple Championship Top Band & Spokes (matches frontview.jpg & 45degreeLeft.jpg)
-            const topBand = new THREE.Mesh(new THREE.CylinderGeometry(0.0168, 0.0168, 0.0068, 24), purpleBandMat);
-            topBand.position.y = 0.0645;
+            // Purple Top Band / Cap
+            const topBand = new THREE.Mesh(new THREE.CylinderGeometry(0.0105, 0.0105, 0.0036, 22), purpleCapMat);
+            topBand.position.y = 0.0425;
             topBand.castShadow = true;
             basketGroup.add(topBand);
 
-            const topRim = new THREE.Mesh(new THREE.TorusGeometry(0.0168, 0.0012, 8, 24), purpleBandMat);
-            topRim.rotation.x = Math.PI / 2;
-            topRim.position.y = 0.0678;
-            basketGroup.add(topRim);
-
-            // Inner + Outer Catenary-Draped Hanging Chains Group
+            // Hanging Chains Group (rattles when the frisbee enters)
             const chainsGroup = new THREE.Group();
             chainsGroup.name = 'basket-chains';
-            chainsGroup.position.y = 0.0615;
+            chainsGroup.position.y = 0.041;
+            const chainCount = 18;
+            for (let i = 0; i < chainCount; i++) {
+                const isInner = i >= 12;
+                const idx = isInner ? i - 12 : i;
+                const total = isInner ? 6 : 12;
+                const ang = (idx / total) * Math.PI * 2;
+                const topR = isInner ? 0.0052 : 0.0092;
+                const midR = isInner ? 0.0024 : 0.0056;
+                const botR = 0.0022;
+                const chainCurve = new THREE.CatmullRomCurve3([
+                    new THREE.Vector3(Math.cos(ang) * topR, 0, Math.sin(ang) * topR),
+                    new THREE.Vector3(Math.cos(ang) * midR, -0.0105, Math.sin(ang) * midR),
+                    new THREE.Vector3(Math.cos(ang) * botR, -0.0195, Math.sin(ang) * botR)
+                ]);
+                const chainGeo = new THREE.TubeGeometry(chainCurve, 8, 0.00038, 5, false);
+                const chainMesh = new THREE.Mesh(chainGeo, wireMat);
+                chainsGroup.add(chainMesh);
+            }
             basketGroup.add(chainsGroup);
+            parkGroup.add(basketGroup);
 
-            const slideRing = new THREE.Mesh(new THREE.TorusGeometry(0.0046, 0.0008, 6, 16), wireMetalMat);
-            slideRing.rotation.x = Math.PI / 2;
-            slideRing.position.y = -0.0245;
-            chainsGroup.add(slideRing);
-
-            // 12 outer draping chains + 6 inner draping chains
-            const addChainRing = (count, topR, midR, botR, dropLen) => {
-                for (let i = 0; i < count; i++) {
-                    const a = (i / count) * Math.PI * 2 + (count === 6 ? 0.26 : 0);
-                    const cCurve = new THREE.CatmullRomCurve3([
-                        new THREE.Vector3(Math.cos(a) * topR, 0, Math.sin(a) * topR),
-                        new THREE.Vector3(Math.cos(a) * midR, -dropLen * 0.55, Math.sin(a) * midR),
-                        new THREE.Vector3(Math.cos(a) * botR, -dropLen, Math.sin(a) * botR)
-                    ]);
-                    const cMesh = new THREE.Mesh(new THREE.TubeGeometry(cCurve, 6, 0.00058, 5, false), chainMat);
-                    chainsGroup.add(cMesh);
-                }
-            };
-            addChainRing(12, 0.0142, 0.0092, 0.0048, 0.0245);
-            addChainRing(6,  0.0092, 0.0062, 0.0042, 0.0245);
-
-            // ------------------------------------------------------------
-            // 8. Three Detailed Organic Mossy-Green Trees with 1,800+ Instanced Pointed Leaves
-            //    (Hero Tall Back-Left Tree, Medium Back-Center Tree, Slender Back-Right Sapling)
-            // ------------------------------------------------------------
+            // 8. Three Organic Mossy-Green Trees with 1,800+ Pointed Dusty-Rose / Espresso-Bronze Leaves
             const barkTex = createBarkTexture();
-            const oliveTrunkMat = new THREE.MeshStandardMaterial({
+            const barkMat = new THREE.MeshStandardMaterial({
                 map: barkTex,
-                roughness: 0.84,
-                metalness: 0.03
+                color: 0x5c7730,
+                roughness: 0.88,
+                metalness: 0.0
             });
 
-            function addOrganicLimb(parent, points, rStart, rEnd, flareFactor) {
+            function addTaperedLimb(points, rStart, rEnd) {
                 const curve = new THREE.CatmullRomCurve3(points);
-                const geom = createTaperedBranchGeometry(curve, 14, 10, rStart, rEnd, flareFactor);
-                const mesh = new THREE.Mesh(geom, oliveTrunkMat);
+                const segs = 14;
+                const radialSegs = 9;
+                const geom = new THREE.TubeGeometry(curve, segs, 1, radialSegs, false);
+                const pos = geom.attributes.position;
+                const frames = curve.computeFrenetFrames(segs, false);
+                const pVec = new THREE.Vector3();
+                const center = new THREE.Vector3();
+
+                for (let i = 0; i <= segs; i++) {
+                    const t = i / segs;
+                    curve.getPointAt(t, center);
+                    // Root flare near t = 0 + smooth taper along limb
+                    const flare = (t < 0.15) ? (1 + 0.35 * Math.pow(1 - t / 0.15, 2)) : 1.0;
+                    const rad = THREE.MathUtils.lerp(rStart, rEnd, t) * flare;
+                    for (let j = 0; j <= radialSegs; j++) {
+                        const idx = i * (radialSegs + 1) + j;
+                        pVec.fromBufferAttribute(pos, idx).sub(center).multiplyScalar(rad).add(center);
+                        pos.setXYZ(idx, pVec.x, pVec.y, pVec.z);
+                    }
+                }
+                geom.computeVertexNormals();
+                const mesh = new THREE.Mesh(geom, barkMat);
                 mesh.castShadow = true;
                 mesh.receiveShadow = true;
-                parent.add(mesh);
+                parkGroup.add(mesh);
             }
 
-            // Collect canopy cluster definitions to populate a single high-detail InstancedMesh of leaves
-            const leafClusters = [];
-            function registerCanopyCluster(worldOffset, localCenter, radius, leafCount, seed) {
-                leafClusters.push({
-                    center: new THREE.Vector3(
-                        worldOffset.x + localCenter.x,
-                        worldOffset.y + localCenter.y,
-                        worldOffset.z + localCenter.z
-                    ),
-                    radius,
-                    leafCount,
-                    seed
-                });
-            }
+            // Tree 1: Tall Hero Back-Left Tree
+            addTaperedLimb([
+                new THREE.Vector3(-0.042, 0.0, -0.072),
+                new THREE.Vector3(-0.044, 0.075, -0.074),
+                new THREE.Vector3(-0.047, 0.165, -0.078),
+                new THREE.Vector3(-0.036, 0.232, -0.072)
+            ], 0.0125, 0.0042);
+            // Hero secondary upper fork
+            addTaperedLimb([
+                new THREE.Vector3(-0.046, 0.145, -0.076),
+                new THREE.Vector3(-0.015, 0.182, -0.068),
+                new THREE.Vector3(0.005, 0.222, -0.062)
+            ], 0.0068, 0.0032);
+            // Hero mid reaching branch (towards front-left)
+            addTaperedLimb([
+                new THREE.Vector3(-0.044, 0.095, -0.074),
+                new THREE.Vector3(-0.056, 0.118, -0.032),
+                new THREE.Vector3(-0.052, 0.142, 0.008)
+            ], 0.0062, 0.0028);
 
-            // Tree 1: Tall Hero Tree (Back-Left, matches frontview.jpg, backview.jpg, leftSideView.jpg)
-            const heroOrigin = new THREE.Vector3(-0.044, groundTopY, -0.068);
-            const heroTree = new THREE.Group();
-            heroTree.position.copy(heroOrigin);
-            // Main organic tapered trunk rising from flared roots
-            addOrganicLimb(heroTree, [
-                new THREE.Vector3( 0.000, -0.002,  0.000),
-                new THREE.Vector3(-0.002,  0.055,  0.001),
-                new THREE.Vector3(-0.003,  0.115, -0.001),
-                new THREE.Vector3(-0.002,  0.152, -0.002)
-            ], 0.0150, 0.0086, 0.42);
-            // Upper-left primary fork limb
-            addOrganicLimb(heroTree, [
-                new THREE.Vector3(-0.002, 0.146, -0.002),
-                new THREE.Vector3(-0.009, 0.180, -0.004),
-                new THREE.Vector3(-0.013, 0.214, -0.004)
-            ], 0.0076, 0.0038, 0.12);
-            // Upper-right curved fork limb (distinct Y-fork seen in backview.jpg & frontview.jpg)
-            addOrganicLimb(heroTree, [
-                new THREE.Vector3(-0.002, 0.142, -0.002),
-                new THREE.Vector3( 0.014, 0.172,  0.004),
-                new THREE.Vector3( 0.024, 0.205,  0.008)
-            ], 0.0072, 0.0035, 0.12);
-            // Lower sweeping forward-right limb (clearly seen in leftSideView.jpg & 45degreeLeft.jpg)
-            addOrganicLimb(heroTree, [
-                new THREE.Vector3( 0.000, 0.072,  0.002),
-                new THREE.Vector3( 0.022, 0.089,  0.016),
-                new THREE.Vector3( 0.038, 0.114,  0.028)
-            ], 0.0066, 0.0030, 0.18);
-            parkGroup.add(heroTree);
+            // Tree 2: Medium Back-Center Tree
+            addTaperedLimb([
+                new THREE.Vector3(0.008, 0.0, -0.056),
+                new THREE.Vector3(0.006, 0.055, -0.052),
+                new THREE.Vector3(0.010, 0.115, -0.048),
+                new THREE.Vector3(0.018, 0.156, -0.044)
+            ], 0.0105, 0.0036);
+            // Medium right branch
+            addTaperedLimb([
+                new THREE.Vector3(0.008, 0.075, -0.050),
+                new THREE.Vector3(0.038, 0.098, -0.038),
+                new THREE.Vector3(0.056, 0.126, -0.025)
+            ], 0.0054, 0.0024);
+            // Medium front-left branch
+            addTaperedLimb([
+                new THREE.Vector3(0.006, 0.068, -0.051),
+                new THREE.Vector3(-0.014, 0.088, -0.026),
+                new THREE.Vector3(-0.018, 0.108, -0.004)
+            ], 0.0048, 0.0022);
 
-            registerCanopyCluster(heroOrigin, new THREE.Vector3(-0.014, 0.220, -0.004), 0.032, 340, 1.1);
-            registerCanopyCluster(heroOrigin, new THREE.Vector3( 0.025, 0.210,  0.010), 0.029, 300, 2.3);
-            registerCanopyCluster(heroOrigin, new THREE.Vector3( 0.004, 0.194,  0.004), 0.022, 160, 3.1);
-            registerCanopyCluster(heroOrigin, new THREE.Vector3( 0.040, 0.122,  0.030), 0.024, 210, 4.4);
+            // Tree 3: Slender Back-Right Sapling
+            addTaperedLimb([
+                new THREE.Vector3(0.064, 0.0, -0.058),
+                new THREE.Vector3(0.065, 0.052, -0.056),
+                new THREE.Vector3(0.063, 0.104, -0.054)
+            ], 0.0038, 0.0016);
+            addTaperedLimb([
+                new THREE.Vector3(0.064, 0.056, -0.056),
+                new THREE.Vector3(0.078, 0.072, -0.044)
+            ], 0.0022, 0.0011);
+            addTaperedLimb([
+                new THREE.Vector3(0.064, 0.046, -0.056),
+                new THREE.Vector3(0.048, 0.064, -0.068)
+            ], 0.0020, 0.0010);
 
-            // Tree 2: Medium Tree (Back-Center, matches rigthsideview.jpg, topview.jpg, frontview.jpg)
-            const midOrigin = new THREE.Vector3(0.006, groundTopY, -0.058);
-            const midTree = new THREE.Group();
-            midTree.position.copy(midOrigin);
-            addOrganicLimb(midTree, [
-                new THREE.Vector3( 0.000, -0.002,  0.000),
-                new THREE.Vector3( 0.002,  0.048,  0.002),
-                new THREE.Vector3( 0.003,  0.092,  0.001),
-                new THREE.Vector3( 0.005,  0.126, -0.004)
-            ], 0.0124, 0.0062, 0.38);
-            // Sweeping left-forward limb over clearing
-            addOrganicLimb(midTree, [
-                new THREE.Vector3( 0.002, 0.068,  0.002),
-                new THREE.Vector3(-0.018, 0.080,  0.018),
-                new THREE.Vector3(-0.034, 0.106,  0.032)
-            ], 0.0056, 0.0026, 0.16);
-            // Lower small forward twig
-            addOrganicLimb(midTree, [
-                new THREE.Vector3( 0.002, 0.062,  0.003),
-                new THREE.Vector3(-0.008, 0.070,  0.026)
-            ], 0.0036, 0.0018, 0.1);
-            // Spreading right-forward limb
-            addOrganicLimb(midTree, [
-                new THREE.Vector3( 0.003, 0.088,  0.001),
-                new THREE.Vector3( 0.022, 0.106,  0.010),
-                new THREE.Vector3( 0.038, 0.128,  0.016)
-            ], 0.0054, 0.0026, 0.15);
-            // Upper crown fork
-            addOrganicLimb(midTree, [
-                new THREE.Vector3( 0.005, 0.122, -0.004),
-                new THREE.Vector3( 0.008, 0.152, -0.012)
-            ], 0.0052, 0.0026, 0.1);
-            parkGroup.add(midTree);
-
-            registerCanopyCluster(midOrigin, new THREE.Vector3(-0.035, 0.114,  0.034), 0.026, 230, 5.2);
-            registerCanopyCluster(midOrigin, new THREE.Vector3(-0.010, 0.078,  0.030), 0.014,  85, 6.1);
-            registerCanopyCluster(midOrigin, new THREE.Vector3( 0.040, 0.134,  0.016), 0.027, 250, 7.3);
-            registerCanopyCluster(midOrigin, new THREE.Vector3( 0.009, 0.158, -0.012), 0.024, 210, 8.6);
-
-            // Tree 3: Slender Sapling Tree (Back-Right, matches backview.jpg, 45degreeright.jpg)
-            const saplingOrigin = new THREE.Vector3(0.056, groundTopY, -0.046);
-            const sapling = new THREE.Group();
-            sapling.position.copy(saplingOrigin);
-            addOrganicLimb(sapling, [
-                new THREE.Vector3( 0.000, -0.002,  0.000),
-                new THREE.Vector3( 0.001,  0.052,  0.000),
-                new THREE.Vector3( 0.000,  0.104,  0.000)
-            ], 0.0038, 0.0018, 0.30);
-            addOrganicLimb(sapling, [
-                new THREE.Vector3( 0.000, 0.046,  0.000),
-                new THREE.Vector3( 0.011, 0.058,  0.007),
-                new THREE.Vector3( 0.019, 0.072,  0.012)
-            ], 0.0018, 0.0010, 0.1);
-            addOrganicLimb(sapling, [
-                new THREE.Vector3( 0.000, 0.060,  0.000),
-                new THREE.Vector3(-0.010, 0.072, -0.004),
-                new THREE.Vector3(-0.017, 0.086, -0.008)
-            ], 0.0018, 0.0010, 0.1);
-            parkGroup.add(sapling);
-
-            registerCanopyCluster(saplingOrigin, new THREE.Vector3( 0.000, 0.108,  0.000), 0.015, 110, 9.2);
-            registerCanopyCluster(saplingOrigin, new THREE.Vector3( 0.020, 0.075,  0.013), 0.010,  55, 10.4);
-            registerCanopyCluster(saplingOrigin, new THREE.Vector3(-0.018, 0.089, -0.008), 0.009,  50, 11.7);
-
-            // Build Single High-Detail InstancedMesh for All Individual Pointed Leaves
-            let totalLeaves = 0;
-            for (let c = 0; c < leafClusters.length; c++) totalLeaves += leafClusters[c].leafCount;
-
-            const leafGeom = createLeafBladeGeometry();
+            // Instanced Pointed-Leaf Canopies (1,820 diamond leaves)
+            const leafShape = new THREE.Shape();
+            leafShape.moveTo(0, 0);
+            leafShape.quadraticCurveTo(0.0032, 0.0035, 0, 0.0085);
+            leafShape.quadraticCurveTo(-0.0032, 0.0035, 0, 0);
+            const leafGeo = new THREE.ShapeGeometry(leafShape, 3);
             const leafMat = new THREE.MeshStandardMaterial({
-                color: 0xffffff,
-                roughness: 0.78,
-                metalness: 0.04,
+                roughness: 0.72,
+                metalness: 0.05,
                 side: THREE.DoubleSide
             });
-            const foliageMesh = new THREE.InstancedMesh(leafGeom, leafMat, totalLeaves);
-            foliageMesh.castShadow = true;
-            foliageMesh.receiveShadow = true;
-            foliageMesh.frustumCulled = false;
 
-            // Rich dusty-rose, pale cream, warm taupe, copper-bronze, and deep espresso leaf palette
-            const leafTopPalette    = [0xF0DCD2, 0xDFC3B5, 0xCFA798, 0xB88B7B];
-            const leafMidPalette    = [0xC59B8C, 0x9C6B5B, 0x784C3E, 0x5B362B];
-            const leafShadowPalette = [0x4B2B21, 0x361E17, 0x26140F, 0x5A3529];
+            const canopyClusters = [
+                // Hero top twin crowns
+                { cx: -0.036, cy: 0.236, cz: -0.072, rx: 0.036, ry: 0.032, rz: 0.034, count: 320 },
+                { cx: 0.006,  cy: 0.226, cz: -0.062, rx: 0.034, ry: 0.030, rz: 0.032, count: 290 },
+                // Hero mid-front canopy
+                { cx: -0.052, cy: 0.145, cz: 0.006,  rx: 0.033, ry: 0.028, rz: 0.030, count: 270 },
+                // Medium tree crowns
+                { cx: 0.018,  cy: 0.162, cz: -0.044, rx: 0.034, ry: 0.028, rz: 0.032, count: 280 },
+                { cx: 0.054,  cy: 0.132, cz: -0.024, rx: 0.032, ry: 0.027, rz: 0.029, count: 260 },
+                { cx: -0.018, cy: 0.112, cz: -0.002, rx: 0.023, ry: 0.020, rz: 0.022, count: 160 },
+                // Sapling foliage puffs
+                { cx: 0.063,  cy: 0.106, cz: -0.054, rx: 0.018, ry: 0.016, rz: 0.017, count: 120 },
+                { cx: 0.080,  cy: 0.075, cz: -0.043, rx: 0.011, ry: 0.010, rz: 0.011, count: 65 },
+                { cx: 0.047,  cy: 0.066, cz: -0.068, rx: 0.010, ry: 0.009, rz: 0.010, count: 55 }
+            ];
+
+            const totalLeaves = canopyClusters.reduce((acc, c) => acc + c.count, 0);
+            const leavesInstanced = new THREE.InstancedMesh(leafGeo, leafMat, totalLeaves);
+            const topHighlight = new THREE.Color(0xe6c3b8); // Dusty rose sunlit highlights
+            const midBronze = new THREE.Color(0x8e5d4e);    // Warm dusty bronze midtones
+            const deepShadow = new THREE.Color(0x3a201a);   // Deep espresso under-canopy
+            const leafColor = new THREE.Color();
 
             let leafIdx = 0;
-            for (let c = 0; c < leafClusters.length; c++) {
-                const cl = leafClusters[c];
-                // Subtle dark organic core inside each cluster so canopies feel full and dense
-                const coreGeo = new THREE.IcosahedronGeometry(cl.radius * 0.48, 1);
-                const coreMat = new THREE.MeshStandardMaterial({ color: 0x331B14, roughness: 0.95 });
-                const coreMesh = new THREE.Mesh(coreGeo, coreMat);
-                coreMesh.position.copy(cl.center);
-                coreMesh.castShadow = true;
-                parkGroup.add(coreMesh);
+            for (const cl of canopyClusters) {
+                for (let i = 0; i < cl.count; i++) {
+                    // Uniform spherical shell distribution with fluffy outer volume
+                    const u = Math.random();
+                    const v = Math.random();
+                    const theta = u * Math.PI * 2;
+                    const phi = Math.acos(2 * v - 1);
+                    const radFrac = 0.45 + Math.pow(Math.random(), 0.55) * 0.55;
 
-                for (let i = 0; i < cl.leafCount; i++) {
-                    // Fibonacci-like spherical shell distribution with organic radial jitter
-                    const u = (i + 0.5) / cl.leafCount;
-                    const phi = Math.acos(1 - 2 * u);
-                    const theta = i * 2.3999632 + cl.seed;
-                    const jitter = 0.56 + Math.abs((Math.sin(i * 19.3 + cl.seed * 7.1) * 43758.5453) % 1) * 0.48;
-                    const r = cl.radius * jitter;
+                    const lx = cl.cx + Math.sin(phi) * Math.cos(theta) * cl.rx * radFrac;
+                    const ly = cl.cy + Math.cos(phi) * cl.ry * radFrac;
+                    const lz = cl.cz + Math.sin(phi) * Math.sin(theta) * cl.rz * radFrac;
 
-                    const lx = cl.center.x + Math.sin(phi) * Math.cos(theta) * r;
-                    const ly = cl.center.y + Math.cos(phi) * r * 0.96;
-                    const lz = cl.center.z + Math.sin(phi) * Math.sin(theta) * r;
-
-                    // Clamp strictly within interior cavity walls with safe margin
-                    const safeX = THREE.MathUtils.clamp(lx, -cavityW / 2 + 0.008, cavityW / 2 - 0.008);
-                    const safeZ = THREE.MathUtils.clamp(lz, -cavityD / 2 + 0.008, cavityD / 2 - 0.008);
-
-                    dummy.position.set(safeX, ly, safeZ);
-                    dummy.rotation.set(
-                        Math.sin(i * 3.1 + cl.seed) * Math.PI,
-                        theta + (i % 5) * 0.4,
-                        Math.cos(i * 2.7 + cl.seed) * Math.PI
-                    );
-                    const lScale = 0.78 + ((i * 23) % 10) * 0.065;
-                    dummy.scale.set(lScale, lScale * 1.15, lScale);
+                    dummy.position.set(lx, ly, lz);
+                    dummy.rotation.set(Math.random() * Math.PI * 2, Math.random() * Math.PI * 2, Math.random() * Math.PI * 2);
+                    const sc = 0.72 + Math.random() * 0.65;
+                    dummy.scale.set(sc, sc, sc);
                     dummy.updateMatrix();
-                    foliageMesh.setMatrixAt(leafIdx, dummy.matrix);
+                    leavesInstanced.setMatrixAt(leafIdx, dummy.matrix);
 
-                    // Natural top-sunlit dusty-rose vs underside deep espresso shading
-                    const heightFactor = Math.cos(phi); // +1 at top, -1 at bottom
-                    let hex;
-                    if (heightFactor > 0.25 && jitter > 0.72) {
-                        hex = leafTopPalette[i % leafTopPalette.length];
-                    } else if (heightFactor > -0.25) {
-                        hex = leafMidPalette[i % leafMidPalette.length];
+                    // Shade vertically inside each cluster from espresso underside to dusty-rose crown
+                    const heightMix = THREE.MathUtils.clamp((Math.cos(phi) + 1) * 0.5 + (Math.random() - 0.5) * 0.25, 0, 1);
+                    if (heightMix < 0.5) {
+                        leafColor.lerpColors(deepShadow, midBronze, heightMix * 2);
                     } else {
-                        hex = leafShadowPalette[i % leafShadowPalette.length];
+                        leafColor.lerpColors(midBronze, topHighlight, (heightMix - 0.5) * 2);
                     }
-                    colorTmp.setHex(hex);
-                    foliageMesh.setColorAt(leafIdx, colorTmp);
+                    leavesInstanced.setColorAt(leafIdx, leafColor);
                     leafIdx++;
                 }
             }
-            foliageMesh.instanceMatrix.needsUpdate = true;
-            if (foliageMesh.instanceColor) foliageMesh.instanceColor.needsUpdate = true;
-            parkGroup.add(foliageMesh);
+            leavesInstanced.instanceMatrix.needsUpdate = true;
+            if (leavesInstanced.instanceColor) leavesInstanced.instanceColor.needsUpdate = true;
+            leavesInstanced.castShadow = true;
+            leavesInstanced.receiveShadow = true;
+            parkGroup.add(leavesInstanced);
 
-            // Guarantee strict render order (occluder=0 -> cavity=1 -> park=2) and prevent frustum culling pops
-            parkGroup.traverse((child) => {
-                if (child.isMesh) {
-                    child.renderOrder = 2;
-                    child.frustumCulled = false;
+            // Enforce renderOrder = 2 & disable frustum culling on all park meshes
+            parkGroup.traverse(obj => {
+                if (obj.isMesh) {
+                    obj.renderOrder = 2;
+                    obj.frustumCulled = false;
                 }
             });
 
@@ -1396,47 +1425,47 @@
         }
 
         // ============================================================
-        // 5. BUILD GLOSSY LATHEGEOMETRY FRISBEE
+        // 5. GLOSSY 3D FRISBEE MESH
         // ============================================================
         function buildFrisbeeMesh() {
-            const points = [
-                new THREE.Vector2(0.0,   0.0075),
-                new THREE.Vector2(0.028, 0.0072),
-                new THREE.Vector2(0.046, 0.0055),
-                new THREE.Vector2(0.056, 0.0015),
-                new THREE.Vector2(0.055, -0.0055),
-                new THREE.Vector2(0.049, -0.0055),
-                new THREE.Vector2(0.047, 0.001),
-                new THREE.Vector2(0.0,   0.0025)
+            const profile = [
+                new THREE.Vector2(0.0, 0.0065),
+                new THREE.Vector2(0.018, 0.0062),
+                new THREE.Vector2(0.032, 0.0046),
+                new THREE.Vector2(0.042, 0.0012),
+                new THREE.Vector2(0.043, -0.0038),
+                new THREE.Vector2(0.038, -0.0042),
+                new THREE.Vector2(0.035, 0.0018),
+                new THREE.Vector2(0.0, 0.0030)
             ];
-            const geom = new THREE.LatheGeometry(points, 32);
+            const geo = new THREE.LatheGeometry(profile, 32);
             const mat = new THREE.MeshStandardMaterial({
-                color: 0xFF4081,
-                roughness: 0.2,
-                metalness: 0.15,
-                side: THREE.DoubleSide
+                color: 0xff5a87,
+                roughness: 0.22,
+                metalness: 0.15
             });
-            const disc = new THREE.Mesh(geom, mat);
-
-            // Accent ring on top for visible spin
-            const ringGeom = new THREE.RingGeometry(0.025, 0.036, 24);
-            const ringMat = new THREE.MeshBasicMaterial({ color: 0x74ED63, side: THREE.DoubleSide });
-            const ring = new THREE.Mesh(ringGeom, ringMat);
-            ring.rotation.x = -Math.PI / 2;
-            ring.position.y = 0.0078;
-            disc.add(ring);
+            const disc = new THREE.Mesh(geo, mat);
+            disc.name = 'frisbee-disc';
+            disc.castShadow = true;
             disc.renderOrder = 3;
+            disc.frustumCulled = false;
+
+            // Glossy white inner flight ring
+            const ring = new THREE.Mesh(
+                new THREE.RingGeometry(0.022, 0.028, 28),
+                new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide })
+            );
+            ring.rotation.x = -Math.PI / 2;
+            ring.position.y = 0.0066;
             ring.renderOrder = 3;
+            disc.add(ring);
 
             return disc;
         }
 
         // ============================================================
-        // 6. VIEWPORT-MATCHED LIVE CAMERA LUMINANCE & RETICLE DETECTOR
+        // 6. VIEWPORT-MATCHED RETICLE DETECTOR & ZNCC IMAGE TRACKER
         // ============================================================
-        let trackCanvas = null;
-        let trackCtx = null;
-
         function captureLuminanceFrame() {
             const video = document.getElementById('camera-feed');
             if (!video || video.readyState < 2 || !video.videoWidth || !video.videoHeight) {
@@ -1445,135 +1474,129 @@
 
             const vw = window.innerWidth || 1;
             const vh = window.innerHeight || 1;
-            const targetW = 160;
-            const targetH = Math.max(90, Math.round(targetW * (vh / vw)));
+            const vidW = video.videoWidth;
+            const vidH = video.videoHeight;
 
-            if (!trackCanvas) {
-                trackCanvas = document.createElement('canvas');
-                trackCtx = trackCanvas.getContext('2d', { willReadFrequently: true });
-            }
-            if (trackCanvas.width !== targetW || trackCanvas.height !== targetH) {
-                trackCanvas.width = targetW;
-                trackCanvas.height = targetH;
-            }
-
-            // Match CSS object-fit: cover crop pixel-for-pixel
-            const videoAspect = video.videoWidth / video.videoHeight;
+            // Compute exact CSS object-fit: cover source crop matching the visible screen
             const viewAspect = vw / vh;
-            let sx = 0, sy = 0, sw = video.videoWidth, sh = video.videoHeight;
-
-            if (videoAspect > viewAspect) {
-                sw = video.videoHeight * viewAspect;
-                sx = (video.videoWidth - sw) * 0.5;
+            const vidAspect = vidW / vidH;
+            let sx = 0, sy = 0, sw = vidW, sh = vidH;
+            if (vidAspect > viewAspect) {
+                sw = vidH * viewAspect;
+                sx = (vidW - sw) * 0.5;
             } else {
-                sh = video.videoWidth / viewAspect;
-                sy = (video.videoHeight - sh) * 0.5;
+                sh = vidW / viewAspect;
+                sy = (vidH - sh) * 0.5;
             }
 
-            try {
-                trackCtx.drawImage(video, sx, sy, sw, sh, 0, 0, targetW, targetH);
-                const imgData = trackCtx.getImageData(0, 0, targetW, targetH).data;
-                const pixelCount = targetW * targetH;
-                const lum = new Uint8Array(pixelCount);
-
-                for (let i = 0, j = 0; i < pixelCount; i++, j += 4) {
-                    lum[i] = (imgData[j] * 77 + imgData[j + 1] * 150 + imgData[j + 2] * 29) >> 8;
-                }
-
-                return { lum, width: targetW, height: targetH };
-            } catch (err) {
-                return null;
+            let tw, th;
+            if (vw >= vh) {
+                tw = TRACK_MAX_DIM;
+                th = Math.max(48, Math.round(TRACK_MAX_DIM / viewAspect));
+            } else {
+                th = TRACK_MAX_DIM;
+                tw = Math.max(48, Math.round(TRACK_MAX_DIM * viewAspect));
             }
+
+            if (trackCanvas.width !== tw || trackCanvas.height !== th) {
+                trackCanvas.width = tw;
+                trackCanvas.height = th;
+            }
+
+            trackCtx.drawImage(video, sx, sy, sw, sh, 0, 0, tw, th);
+            const imgData = trackCtx.getImageData(0, 0, tw, th).data;
+            const lum = new Uint8Array(tw * th);
+            for (let i = 0, p = 0; i < lum.length; i++, p += 4) {
+                lum[i] = (imgData[p] * 77 + imgData[p + 1] * 150 + imgData[p + 2] * 29) >> 8;
+            }
+            return { lum, w: tw, h: th, minDim: Math.min(tw, th), videoTime: video.currentTime };
         }
 
-        // Multi-scale radial dark-core vs bright-halo detector with proximity/scale weighting & sub-pixel refinement
-        function detectReticleInRegion(frame, centerNormX, centerNormY, searchRadiusNorm, expectedRadiusNorm) {
+        function sampleBilinear(lum, w, h, x, y) {
+            const x0 = x | 0;
+            const y0 = y | 0;
+            if (x0 < 0 || y0 < 0 || x0 >= w - 1 || y0 >= h - 1) return -1;
+            const fx = x - x0;
+            const fy = y - y0;
+            const idx = y0 * w + x0;
+            const v00 = lum[idx];
+            const v10 = lum[idx + 1];
+            const v01 = lum[idx + w];
+            const v11 = lum[idx + w + 1];
+            return (v00 * (1 - fx) + v10 * fx) * (1 - fy) + (v01 * (1 - fx) + v11 * fx) * fy;
+        }
+
+        function detectReticleInRegion(frame, centerNormX, centerNormY, halfWinNorm, expectedRadiusNorm) {
             if (!frame) return null;
-            const { lum, width, height } = frame;
+            const { lum, w, h, minDim } = frame;
 
-            const minDim = Math.min(width, height);
-            const cx0 = Math.round(THREE.MathUtils.clamp(centerNormX, 0.08, 0.92) * width);
-            const cy0 = Math.round(THREE.MathUtils.clamp(centerNormY, 0.08, 0.92) * height);
-            const rx = Math.max(8, Math.round(searchRadiusNorm * width));
-            const ry = Math.max(8, Math.round(searchRadiusNorm * height));
+            const minR = Math.max(6, Math.round(minDim * (expectedRadiusNorm > 0 ? expectedRadiusNorm * 0.55 : 0.055)));
+            const maxR = Math.min(Math.round(minDim * 0.34), Math.round(minDim * (expectedRadiusNorm > 0 ? expectedRadiusNorm * 1.55 : 0.28)));
+            const rStep = Math.max(2, Math.round((maxR - minR) / 5));
 
-            const minX = Math.max(8, cx0 - rx);
-            const maxX = Math.min(width - 9, cx0 + rx);
-            const minY = Math.max(8, cy0 - ry);
-            const maxY = Math.min(height - 9, cy0 + ry);
+            const cxPx = Math.round(centerNormX * w);
+            const cyPx = Math.round(centerNormY * h);
+            const hwPx = Math.round(halfWinNorm * w);
+            const hhPx = Math.round(halfWinNorm * h);
 
-            // Expanded candidate reticle core radii in pixels (supports close-up and far camera distances)
-            const candidateRadii = [5, 7, 10, 14, 19, 25, 32, 40];
-            const ringAngles = [0, 0.785, 1.571, 2.356, 3.142, 3.927, 4.712, 5.498];
-            const expectedRpx = expectedRadiusNorm ? Math.max(4, expectedRadiusNorm * minDim) : 0;
+            const xStart = Math.max(maxR + 2, cxPx - hwPx);
+            const xEnd = Math.min(w - maxR - 3, cxPx + hwPx);
+            const yStart = Math.max(maxR + 2, cyPx - hhPx);
+            const yEnd = Math.min(h - maxR - 3, cyPx + hhPx);
+            if (xEnd <= xStart || yEnd <= yStart) return null;
 
-            const evaluateCandidate = (x, y, r) => {
-                const outerR = Math.round(r * 1.55);
-                if (x - outerR < 1 || x + outerR >= width - 1 || y - outerR < 1 || y + outerR >= height - 1) {
-                    return null;
-                }
+            const ringDirs = [
+                [1, 0], [0.707, 0.707], [0, 1], [-0.707, 0.707],
+                [-1, 0], [-0.707, -0.707], [0, -1], [0.707, -0.707]
+            ];
 
-                const centerVal = lum[y * width + x];
-                if (centerVal > 165) return null;
+            let bestScore = 26; // Minimum contrast threshold
+            let bestX = -1, bestY = -1, bestR = 0;
 
-                // Sample inner dark core (center + 4 inner points)
-                const innerR = Math.max(2, Math.round(r * 0.48));
-                const coreSum =
-                    centerVal +
-                    lum[y * width + (x + innerR)] +
-                    lum[y * width + (x - innerR)] +
-                    lum[(y + innerR) * width + x] +
-                    lum[(y - innerR) * width + x];
-                const coreMean = coreSum * 0.2;
+            for (let r = minR; r <= maxR; r += rStep) {
+                const outerR = Math.round(r * 1.38);
+                const innerR = Math.max(2, Math.round(r * 0.52));
+                const step = Math.max(2, Math.round(r * 0.28));
 
-                // Sample 8-point bright outer halo ring
-                let ringSum = 0;
-                let brighterCount = 0;
-                for (let ai = 0; ai < 8; ai++) {
-                    const hx = Math.round(x + Math.cos(ringAngles[ai]) * outerR);
-                    const hy = Math.round(y + Math.sin(ringAngles[ai]) * outerR);
-                    const hVal = lum[hy * width + hx];
-                    ringSum += hVal;
-                    if (hVal > coreMean + 16) brighterCount++;
-                }
+                for (let y = yStart; y <= yEnd; y += step) {
+                    const rowOff = y * w;
+                    for (let x = xStart; x <= xEnd; x += step) {
+                        const centerL = lum[rowOff + x];
+                        if (centerL > 155) continue;
 
-                // Require surrounding bright halo on at least 6 of 8 directions (rejects edges/corners)
-                if (brighterCount < 6) return null;
+                        let innerSum = centerL;
+                        let outerSum = 0;
+                        let brightCount = 0;
 
-                const contrast = (ringSum * 0.125) - coreMean;
-                if (contrast <= 24) return null;
+                        for (let k = 0; k < 8; k++) {
+                            const dx = ringDirs[k][0];
+                            const dy = ringDirs[k][1];
+                            const ix = Math.round(x + dx * innerR);
+                            const iy = Math.round(y + dy * innerR);
+                            const ox = Math.round(x + dx * outerR);
+                            const oy = Math.round(y + dy * outerR);
+                            const iVal = lum[iy * w + ix];
+                            const oVal = lum[oy * w + ox];
+                            innerSum += iVal;
+                            outerSum += oVal;
+                            if (oVal > iVal + 20) brightCount++;
+                        }
 
-                // Weight by proximity and scale consistency so background objects cannot steal lock
-                let weightedScore = contrast;
-                if (expectedRpx > 0) {
-                    const distNorm = Math.hypot((x / width) - centerNormX, (y / height) - centerNormY);
-                    const proxWeight = 1.0 / (1.0 + distNorm * 4.0);
-                    const scaleRatio = r / expectedRpx;
-                    const scaleWeight = (scaleRatio > 0.55 && scaleRatio < 1.8)
-                        ? (1.0 / (1.0 + Math.abs(Math.log(scaleRatio)) * 1.6))
-                        : 0.3;
-                    weightedScore = contrast * proxWeight * scaleWeight;
-                }
+                        if (brightCount < 6) continue;
+                        const innerAvg = innerSum / 9;
+                        const outerAvg = outerSum / 8;
+                        const contrast = outerAvg - innerAvg;
+                        if (contrast < 28) continue;
 
-                return { contrast, weightedScore };
-            };
+                        // Prefer candidates near search center and expected scale
+                        const distPenalty = Math.hypot((x - cxPx) / w, (y - cyPx) / h) * 18;
+                        const scalePenalty = expectedRadiusNorm > 0
+                            ? Math.abs((r / minDim) - expectedRadiusNorm) * 60
+                            : 0;
+                        const scoreVal = contrast - distPenalty - scalePenalty;
 
-            // Pass 1: Coarse scan (step = 3)
-            let bestWeighted = 0;
-            let bestContrast = 0;
-            let bestX = 0;
-            let bestY = 0;
-            let bestR = 10;
-
-            for (let y = minY; y <= maxY; y += 3) {
-                for (let x = minX; x <= maxX; x += 3) {
-                    if (lum[y * width + x] > 165) continue;
-                    for (let ri = 0; ri < candidateRadii.length; ri++) {
-                        const r = candidateRadii[ri];
-                        const res = evaluateCandidate(x, y, r);
-                        if (res && res.weightedScore > bestWeighted) {
-                            bestWeighted = res.weightedScore;
-                            bestContrast = res.contrast;
+                        if (scoreVal > bestScore) {
+                            bestScore = scoreVal;
                             bestX = x;
                             bestY = y;
                             bestR = r;
@@ -1582,517 +1605,464 @@
                 }
             }
 
-            if (bestContrast < 24) return null;
+            if (bestX < 0) return null;
 
-            // Pass 2: Fine 1-pixel local peak refinement to eliminate 3-4px grid-quantization pops
-            const fMinX = Math.max(minX, bestX - 3);
-            const fMaxX = Math.min(maxX, bestX + 3);
-            const fMinY = Math.max(minY, bestY - 3);
-            const fMaxY = Math.min(maxY, bestY + 3);
-            for (let y = fMinY; y <= fMaxY; y++) {
-                for (let x = fMinX; x <= fMaxX; x++) {
-                    const res = evaluateCandidate(x, y, bestR);
-                    if (res && res.weightedScore > bestWeighted) {
-                        bestWeighted = res.weightedScore;
-                        bestContrast = res.contrast;
-                        bestX = x;
-                        bestY = y;
+            // Sub-pixel dark-core centroid refinement inside circular mask
+            const refineR = Math.max(4, Math.round(bestR * 0.9));
+            let sumW = 0, sumX = 0, sumY = 0;
+            const refOuter = lum[Math.max(0, bestY - Math.round(bestR * 1.35)) * w + bestX];
+            const thresh = Math.min(180, refOuter - 18);
+
+            for (let dy = -refineR; dy <= refineR; dy++) {
+                const yy = bestY + dy;
+                if (yy < 1 || yy >= h - 1) continue;
+                for (let dx = -refineR; dx <= refineR; dx++) {
+                    if (dx * dx + dy * dy > refineR * refineR) continue;
+                    const xx = bestX + dx;
+                    if (xx < 1 || xx >= w - 1) continue;
+                    const v = lum[yy * w + xx];
+                    if (v < thresh) {
+                        const weight = thresh - v;
+                        sumW += weight;
+                        sumX += xx * weight;
+                        sumY += yy * weight;
                     }
                 }
             }
 
-            // Pass 3: Circular-masked dark-pixel sub-pixel centroid refinement
-            const refR = Math.round(bestR * 1.15);
-            const refR2 = refR * refR;
-            const rMinX = Math.max(1, bestX - refR);
-            const rMaxX = Math.min(width - 2, bestX + refR);
-            const rMinY = Math.max(1, bestY - refR);
-            const rMaxY = Math.min(height - 2, bestY + refR);
-
-            const localThresh = lum[bestY * width + bestX] + bestContrast * 0.42;
-            let sumX = 0, sumY = 0, darkCount = 0;
-            for (let y = rMinY; y <= rMaxY; y++) {
-                const dy = y - bestY;
-                const row = y * width;
-                for (let x = rMinX; x <= rMaxX; x++) {
-                    const dx = x - bestX;
-                    if (dx * dx + dy * dy > refR2) continue;
-                    if (lum[row + x] < localThresh) {
-                        sumX += x;
-                        sumY += y;
-                        darkCount++;
-                    }
-                }
-            }
-
-            const finalX = darkCount >= 10 ? (sumX / darkCount) : bestX;
-            const finalY = darkCount >= 10 ? (sumY / darkCount) : bestY;
-            const refinedR = darkCount >= 10
-                ? THREE.MathUtils.clamp(Math.sqrt(darkCount / Math.PI), bestR * 0.72, bestR * 1.28)
-                : bestR;
-
+            const finalX = sumW > 0 ? sumX / sumW : bestX;
+            const finalY = sumW > 0 ? sumY / sumW : bestY;
             return {
-                normX: finalX / width,
-                normY: finalY / height,
-                radiusNorm: refinedR / minDim
+                normX: finalX / w,
+                normY: finalY / h,
+                radiusNorm: bestR / minDim,
+                score: bestScore
             };
         }
 
         function scanFullFrameForReticle(frame, expectedRadiusNorm) {
-            if (!frame) return null;
-            return detectReticleInRegion(frame, 0.5, 0.5, 0.44, expectedRadiusNorm || 0);
+            return detectReticleInRegion(frame, 0.5, 0.5, 0.45, expectedRadiusNorm);
         }
 
-        function detectReticleInFrame(centerNormX, centerNormY, searchRadiusNorm, expectedRadiusNorm) {
+        function detectReticleInFrame(centerNormX = 0.5, centerNormY = 0.5, halfWinNorm = 0.45) {
             const frame = captureLuminanceFrame();
             if (!frame) return null;
-            return detectReticleInRegion(frame, centerNormX, centerNormY, searchRadiusNorm, expectedRadiusNorm || 0);
+            return detectReticleInRegion(frame, centerNormX, centerNormY, halfWinNorm, 0);
         }
 
-        // Compute screen-space roll angle of world UP so ZNCC template tracking stays locked when tilting the phone
-        function getCameraScreenUpAngle() {
-            if (!camera) return 0;
-            const camWorldQuat = new THREE.Quaternion();
-            camera.getWorldQuaternion(camWorldQuat);
-            const localUp = new THREE.Vector3(0, 1, 0).applyQuaternion(camWorldQuat.invert());
-            return Math.atan2(localUp.x, localUp.y);
-        }
-
-        // Bilinear luminance sampler for sub-pixel visual template matching
-        function sampleLuminanceBilinear(lum, width, x, y) {
-            const x0 = x | 0;
-            const y0 = y | 0;
-            const fx = x - x0;
-            const fy = y - y0;
-            const idx = y0 * width + x0;
-            const top = lum[idx] + (lum[idx + 1] - lum[idx]) * fx;
-            const bot = lum[idx + width] + (lum[idx + width + 1] - lum[idx + width]) * fx;
-            return top + (bot - top) * fy;
-        }
-
-        // Capture a circularly-masked, illumination-invariant ZNCC visual template directly from the scannable image
+        // Capture circularly-masked ZNCC visual template directly from the live camera frame
         function captureReticleTemplate(frame, normX, normY, radiusNorm) {
-            reticleTemplate.valid = false;
-            if (!frame) return false;
+            if (!frame) return;
+            const { lum, w, h, minDim } = frame;
+            const cx = normX * w;
+            const cy = normY * h;
+            const radPx = Math.max(8, radiusNorm * minDim * 1.32);
 
-            const { lum, width, height } = frame;
-            const minDim = Math.min(width, height);
-            const cx = normX * width;
-            const cy = normY * height;
-            // Cover the dark core, internal pattern, and concentric outer rings
-            const patchRadiusPx = THREE.MathUtils.clamp(radiusNorm * minDim * 1.65, 10, minDim * 0.42);
-
-            if (cx - patchRadiusPx < 1 || cx + patchRadiusPx >= width - 2 ||
-                cy - patchRadiusPx < 1 || cy + patchRadiusPx >= height - 2) {
-                return false;
-            }
-
-            const buildGrid = (gridSize) => {
+            function buildGrid(gridHalf) {
                 const uList = [];
                 const vList = [];
-                const rawList = [];
-                for (let gy = 0; gy < gridSize; gy++) {
-                    const v = ((gy + 0.5) / gridSize) * 2 - 1;
-                    for (let gx = 0; gx < gridSize; gx++) {
-                        const u = ((gx + 0.5) / gridSize) * 2 - 1;
-                        if (u * u + v * v > 0.96) continue;
-                        const sx = cx + u * patchRadiusPx;
-                        const sy = cy + v * patchRadiusPx;
-                        uList.push(u);
-                        vList.push(v);
-                        rawList.push(sampleLuminanceBilinear(lum, width, sx, sy));
+                const rawVals = [];
+                for (let gy = -gridHalf; gy <= gridHalf; gy++) {
+                    const nv = gy / gridHalf;
+                    for (let gx = -gridHalf; gx <= gridHalf; gx++) {
+                        const nu = gx / gridHalf;
+                        if (nu * nu + nv * nv > 1.0) continue;
+                        const val = sampleBilinear(lum, w, h, cx + nu * radPx, cy + nv * radPx);
+                        if (val < 0) continue;
+                        uList.push(nu);
+                        vList.push(nv);
+                        rawVals.push(val);
                     }
                 }
-                const count = rawList.length;
-                if (count < 16) return null;
-
+                if (rawVals.length < 16) return null;
                 let mean = 0;
-                for (let i = 0; i < count; i++) mean += rawList[i];
-                mean /= count;
+                for (let i = 0; i < rawVals.length; i++) mean += rawVals[i];
+                mean /= rawVals.length;
 
                 let normSq = 0;
-                const vals = new Float32Array(count);
-                for (let i = 0; i < count; i++) {
-                    const d = rawList[i] - mean;
-                    vals[i] = d;
+                const zeroMean = new Float32Array(rawVals.length);
+                for (let i = 0; i < rawVals.length; i++) {
+                    const d = rawVals[i] - mean;
+                    zeroMean[i] = d;
                     normSq += d * d;
                 }
-                const std = Math.sqrt(normSq / count);
-                if (std < 5.0) return null; // Reject blank/featureless frames
-
-                const invNorm = 1.0 / Math.sqrt(normSq);
-                for (let i = 0; i < count; i++) vals[i] *= invNorm;
+                const norm = Math.sqrt(normSq);
+                if (norm < 12) return null;
+                for (let i = 0; i < zeroMean.length; i++) zeroMean[i] /= norm;
 
                 return {
                     u: new Float32Array(uList),
                     v: new Float32Array(vList),
-                    vals,
-                    count
+                    vals: zeroMean,
+                    count: rawVals.length
                 };
-            };
+            }
 
-            const fine = buildGrid(16);
-            const coarse = buildGrid(8);
-            if (!fine || !coarse) return false;
+            const fine = buildGrid(5);   // ~81 circularly masked samples
+            const coarse = buildGrid(3); // ~29 fast coarse samples
+            if (!fine || !coarse) {
+                reticleTemplate.valid = false;
+                return;
+            }
 
             reticleTemplate.fineU = fine.u;
             reticleTemplate.fineV = fine.v;
             reticleTemplate.fineVals = fine.vals;
             reticleTemplate.fineCount = fine.count;
-
             reticleTemplate.coarseU = coarse.u;
             reticleTemplate.coarseV = coarse.v;
             reticleTemplate.coarseVals = coarse.vals;
             reticleTemplate.coarseCount = coarse.count;
-
-            reticleTemplate.baseRadiusNorm = patchRadiusPx / minDim;
+            reticleTemplate.baseRadiusNorm = radiusNorm;
             reticleTemplate.valid = true;
-            return true;
         }
 
-        // Fast single-pass Zero-Mean Normalized Cross-Correlation (ZNCC) in [-1, +1]
-        function evaluateZNCC(frame, cx, cy, scalePx, cosR, sinR, useCoarse) {
-            const { lum, width, height } = frame;
-            if (cx - scalePx < 1 || cx + scalePx >= width - 2 ||
-                cy - scalePx < 1 || cy + scalePx >= height - 2) {
-                return -1;
-            }
-
-            const uArr = useCoarse ? reticleTemplate.coarseU : reticleTemplate.fineU;
-            const vArr = useCoarse ? reticleTemplate.coarseV : reticleTemplate.fineV;
-            const tArr = useCoarse ? reticleTemplate.coarseVals : reticleTemplate.fineVals;
-            const count = useCoarse ? reticleTemplate.coarseCount : reticleTemplate.fineCount;
-
-            let sumP = 0;
-            let sumP2 = 0;
+        function evalZNCC(lum, w, h, cx, cy, radPx, cosR, sinR, uArr, vArr, tVals, count) {
+            let sum = 0;
+            let sumSq = 0;
             let dot = 0;
-
             for (let i = 0; i < count; i++) {
                 const u = uArr[i];
                 const v = vArr[i];
-                const rx = (u * cosR - v * sinR) * scalePx;
-                const ry = (u * sinR + v * cosR) * scalePx;
-                const val = sampleLuminanceBilinear(lum, width, cx + rx, cy + ry);
-                sumP += val;
-                sumP2 += val * val;
-                dot += val * tArr[i];
+                const sx = cx + (u * cosR - v * sinR) * radPx;
+                const sy = cy + (u * sinR + v * cosR) * radPx;
+                const val = sampleBilinear(lum, w, h, sx, sy);
+                if (val < 0) return -1;
+                sum += val;
+                sumSq += val * val;
+                dot += val * tVals[i];
             }
-
-            const varP = sumP2 - (sumP * sumP) / count;
-            if (varP < count * 9.0) return -1;
-            return dot / Math.sqrt(varP);
+            const varNum = sumSq - (sum * sum) / count;
+            if (varNum < 16) return -1;
+            return dot / Math.sqrt(varNum);
         }
 
-        // Coarse-to-fine, roll-compensated, multi-scale ZNCC tracker with parabolic sub-pixel peak fitting
-        function trackReticleTemplate(frame, predNormX, predNormY, fallbackNormX, fallbackNormY, rollDelta, wideSearch) {
+        function trackReticleTemplate(frame, predNormX, predNormY, curRadiusNorm, rollDelta) {
             if (!frame || !reticleTemplate.valid) return null;
-
-            const { width, height } = frame;
-            const minDim = Math.min(width, height);
-            const curScalePx = THREE.MathUtils.clamp(
-                xrOriginState.trackedScaleNorm * minDim * 1.65,
-                8,
-                minDim * 0.45
-            );
+            const { lum, w, h, minDim } = frame;
             const cosR = Math.cos(rollDelta);
             const sinR = Math.sin(rollDelta);
 
-            const margin = Math.ceil(curScalePx) + 2;
-            const clampMinX = margin;
-            const clampMaxX = width - 1 - margin;
-            const clampMinY = margin;
-            const clampMaxY = height - 1 - margin;
-            if (clampMinX >= clampMaxX || clampMinY >= clampMaxY) return null;
+            const predX = predNormX * w;
+            const predY = predNormY * h;
+            const baseRadPx = Math.max(7, curRadiusNorm * minDim * 1.32);
 
-            let bestScore = -1;
-            let bestX = Math.round(fallbackNormX * width);
-            let bestY = Math.round(fallbackNormY * height);
+            // Pass 1: Coarse search around predicted position (wide enough for fast phone sweeps)
+            const searchR = Math.round(Math.min(w, h) * 0.22);
+            const step = 3;
+            let bestScore = 0.56;
+            let bestX = predX;
+            let bestY = predY;
 
-            const searchWindow = (centerNx, centerNy, radiusPx, step) => {
-                const cx = Math.round(centerNx * width);
-                const cy = Math.round(centerNy * height);
-                const x0 = Math.max(clampMinX, cx - radiusPx);
-                const x1 = Math.min(clampMaxX, cx + radiusPx);
-                const y0 = Math.max(clampMinY, cy - radiusPx);
-                const y1 = Math.min(clampMaxY, cy + radiusPx);
+            const minX = Math.max(baseRadPx + 2, predX - searchR);
+            const maxX = Math.min(w - baseRadPx - 3, predX + searchR);
+            const minY = Math.max(baseRadPx + 2, predY - searchR);
+            const maxY = Math.min(h - baseRadPx - 3, predY + searchR);
 
-                for (let y = y0; y <= y1; y += step) {
-                    for (let x = x0; x <= x1; x += step) {
-                        const s = evaluateZNCC(frame, x, y, curScalePx, cosR, sinR, true);
-                        if (s > bestScore) {
-                            bestScore = s;
-                            bestX = x;
-                            bestY = y;
-                        }
-                    }
-                }
-            };
-
-            // Pass 1: Coarse search around gyro-predicted position AND last known position (handles fast rotation & translation)
-            if (wideSearch) {
-                searchWindow(0.5, 0.5, Math.max(width, height), 4);
-            } else {
-                const localSearchR = Math.max(22, Math.round(minDim * 0.22));
-                if (predNormX >= 0.02 && predNormX <= 0.98 && predNormY >= 0.02 && predNormY <= 0.98) {
-                    searchWindow(predNormX, predNormY, localSearchR, 3);
-                }
-                const predDeltaPx = Math.hypot((predNormX - fallbackNormX) * width, (predNormY - fallbackNormY) * height);
-                if (predDeltaPx > 8 || bestScore < 0.68) {
-                    searchWindow(fallbackNormX, fallbackNormY, localSearchR, 3);
-                }
-                // If still low (very fast whip movement), immediately expand to a fast coarse full-frame sweep
-                if (bestScore < 0.56) {
-                    searchWindow(0.5, 0.5, Math.max(width, height), 5);
-                }
-            }
-
-            if (bestScore < 0.42) return null;
-
-            // Pass 2: Fine 1-pixel refinement using full 16x16 circular ZNCC patch
-            let fineBest = -1;
-            let fx = bestX;
-            let fy = bestY;
-            const fMinX = Math.max(clampMinX, bestX - 4);
-            const fMaxX = Math.min(clampMaxX, bestX + 4);
-            const fMinY = Math.max(clampMinY, bestY - 4);
-            const fMaxY = Math.min(clampMaxY, bestY + 4);
-
-            for (let y = fMinY; y <= fMaxY; y++) {
-                for (let x = fMinX; x <= fMaxX; x++) {
-                    const s = evaluateZNCC(frame, x, y, curScalePx, cosR, sinR, false);
-                    if (s > fineBest) {
-                        fineBest = s;
-                        fx = x;
-                        fy = y;
+            for (let y = minY; y <= maxY; y += step) {
+                for (let x = minX; x <= maxX; x += step) {
+                    const sc = evalZNCC(
+                        lum, w, h, x, y, baseRadPx, cosR, sinR,
+                        reticleTemplate.coarseU, reticleTemplate.coarseV,
+                        reticleTemplate.coarseVals, reticleTemplate.coarseCount
+                    );
+                    if (sc > bestScore) {
+                        bestScore = sc;
+                        bestX = x;
+                        bestY = y;
                     }
                 }
             }
+            if (bestScore <= 0.56) return null;
 
-            // Require stronger match when re-acquiring from wide search so background objects never hijack lock
-            const acceptThreshold = wideSearch ? 0.62 : 0.52;
-            if (fineBest < acceptThreshold) return null;
-
-            // Pass 3: Parabolic sub-pixel peak interpolation (~0.1px accuracy, eliminates integer stepping)
-            const cL = evaluateZNCC(frame, fx - 1, fy, curScalePx, cosR, sinR, false);
-            const cR = evaluateZNCC(frame, fx + 1, fy, curScalePx, cosR, sinR, false);
-            const cU = evaluateZNCC(frame, fx, fy - 1, curScalePx, cosR, sinR, false);
-            const cD = evaluateZNCC(frame, fx, fy + 1, curScalePx, cosR, sinR, false);
-
-            let subX = 0;
-            let subY = 0;
-            if (cL > 0 && cR > 0 && fineBest >= cL && fineBest >= cR) {
-                const denomX = cL - 2 * fineBest + cR;
-                if (Math.abs(denomX) > 1e-5) {
-                    subX = THREE.MathUtils.clamp(0.5 * (cL - cR) / denomX, -0.5, 0.5);
-                }
-            }
-            if (cU > 0 && cD > 0 && fineBest >= cU && fineBest >= cD) {
-                const denomY = cU - 2 * fineBest + cD;
-                if (Math.abs(denomY) > 1e-5) {
-                    subY = THREE.MathUtils.clamp(0.5 * (cU - cD) / denomY, -0.5, 0.5);
-                }
-            }
-
-            const finalX = fx + subX;
-            const finalY = fy + subY;
-
-            // Pass 4: Smooth multi-scale tracking (tracks camera proximity to keep real-world scale glued to the image)
-            let updatedScalePx = curScalePx;
-            const sLowPx = curScalePx * 0.94;
-            const sHighPx = curScalePx * 1.06;
-            const scoreMid = fineBest;
-            const scoreLow = evaluateZNCC(frame, finalX, finalY, sLowPx, cosR, sinR, false);
-            const scoreHigh = evaluateZNCC(frame, finalX, finalY, sHighPx, cosR, sinR, false);
-
-            if (scoreLow > 0 && scoreHigh > 0) {
-                if (scoreLow > scoreMid + 0.004 && scoreLow >= scoreHigh) {
-                    updatedScalePx = curScalePx * 0.97;
-                } else if (scoreHigh > scoreMid + 0.004 && scoreHigh > scoreLow) {
-                    updatedScalePx = curScalePx * 1.03;
-                } else if (scoreMid >= scoreLow && scoreMid >= scoreHigh) {
-                    const denomS = scoreLow - 2 * scoreMid + scoreHigh;
-                    if (Math.abs(denomS) > 1e-5) {
-                        const subS = THREE.MathUtils.clamp(0.5 * (scoreLow - scoreHigh) / denomS, -0.5, 0.5);
-                        updatedScalePx = curScalePx * (1 + subS * 0.06);
+            // Pass 2: 1-pixel fine ZNCC peak refinement
+            let fineScore = -1;
+            let fineX = bestX;
+            let fineY = bestY;
+            for (let dy = -3; dy <= 3; dy++) {
+                for (let dx = -3; dx <= 3; dx++) {
+                    const sc = evalZNCC(
+                        lum, w, h, bestX + dx, bestY + dy, baseRadPx, cosR, sinR,
+                        reticleTemplate.fineU, reticleTemplate.fineV,
+                        reticleTemplate.fineVals, reticleTemplate.fineCount
+                    );
+                    if (sc > fineScore) {
+                        fineScore = sc;
+                        fineX = bestX + dx;
+                        fineY = bestY + dy;
                     }
                 }
             }
+            if (fineScore < 0.62) return null;
 
-            const minAllowedScale = Math.max(8, reticleTemplate.baseRadiusNorm * minDim * 0.35);
-            const maxAllowedScale = Math.min(minDim * 0.45, reticleTemplate.baseRadiusNorm * minDim * 2.8);
-            updatedScalePx = THREE.MathUtils.clamp(updatedScalePx, minAllowedScale, maxAllowedScale);
+            // Pass 3: Parabolic sub-pixel peak fitting (~0.1px accuracy)
+            const sL = evalZNCC(lum, w, h, fineX - 1, fineY, baseRadPx, cosR, sinR, reticleTemplate.fineU, reticleTemplate.fineV, reticleTemplate.fineVals, reticleTemplate.fineCount);
+            const sR = evalZNCC(lum, w, h, fineX + 1, fineY, baseRadPx, cosR, sinR, reticleTemplate.fineU, reticleTemplate.fineV, reticleTemplate.fineVals, reticleTemplate.fineCount);
+            const sU = evalZNCC(lum, w, h, fineX, fineY - 1, baseRadPx, cosR, sinR, reticleTemplate.fineU, reticleTemplate.fineV, reticleTemplate.fineVals, reticleTemplate.fineCount);
+            const sD = evalZNCC(lum, w, h, fineX, fineY + 1, baseRadPx, cosR, sinR, reticleTemplate.fineU, reticleTemplate.fineV, reticleTemplate.fineVals, reticleTemplate.fineCount);
+
+            const denomX = 2 * (sL - 2 * fineScore + sR);
+            const denomY = 2 * (sU - 2 * fineScore + sD);
+            const subX = (Math.abs(denomX) > 1e-4 && sL > 0 && sR > 0) ? THREE.MathUtils.clamp((sL - sR) / denomX, -0.5, 0.5) : 0;
+            const subY = (Math.abs(denomY) > 1e-4 && sU > 0 && sD > 0) ? THREE.MathUtils.clamp((sU - sD) / denomY, -0.5, 0.5) : 0;
+
+            const finalX = fineX + subX;
+            const finalY = fineY + subY;
+
+            // Pass 4: Gentle multi-scale check to keep constant real-world scale as camera proximity changes
+            let bestScaleFactor = 1.0;
+            let bestScaleScore = fineScore;
+            for (const sf of [0.94, 1.06]) {
+                const testRad = baseRadPx * sf;
+                if (testRad < 7 || testRad > minDim * 0.42) continue;
+                const sc = evalZNCC(lum, w, h, finalX, finalY, testRad, cosR, sinR, reticleTemplate.fineU, reticleTemplate.fineV, reticleTemplate.fineVals, reticleTemplate.fineCount);
+                if (sc > bestScaleScore + 0.008) {
+                    bestScaleScore = sc;
+                    bestScaleFactor = sf;
+                }
+            }
 
             return {
-                normX: finalX / width,
-                normY: finalY / height,
-                radiusNorm: (updatedScalePx / 1.65) / minDim,
-                score: fineBest
+                normX: finalX / w,
+                normY: finalY / h,
+                radiusNorm: THREE.MathUtils.clamp(curRadiusNorm * bestScaleFactor, 0.04, 0.38),
+                score: bestScaleScore
             };
         }
 
         // ============================================================
-        // 7. UNITY-STYLE XR ORIGIN REAL-WORLD TRACKING TRANSFORM
+        // 7. UNITY-STYLE XR ORIGIN TRANSFORM & CONSTANT SCALE LOCK
         // ============================================================
-        function getWorldRayDirection(normX, normY) {
-            const ndcX = normX * 2 - 1;
-            const ndcY = 1 - normY * 2;
-            const localDir = new THREE.Vector3(ndcX, ndcY, 0.5)
-                .applyMatrix4(camera.projectionMatrixInverse)
-                .normalize();
-            const camWorldQuat = new THREE.Quaternion();
-            camera.getWorldQuaternion(camWorldQuat);
-            return localDir.applyQuaternion(camWorldQuat).normalize();
+        function getCameraScreenUpAngle() {
+            if (!camera) return 0;
+            const camUp = new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion);
+            return Math.atan2(camUp.x, camUp.y);
         }
 
-        // Directly solve XR Origin's Camera Offset so Trackables origin (0,0,0) projects to the EXACT tracked reticle pixel
-        function applyXROriginCameraLock() {
-            if (!xrOrigin || !cameraOffset || !camera) return;
-            const worldRayDir = getWorldRayDirection(xrOriginState.smoothedNormX, xrOriginState.smoothedNormY);
-            cameraOffset.position.copy(worldRayDir).multiplyScalar(-xrOriginState.trackedDistance);
+        function applyXROriginCameraLock(normX, normY, distance) {
+            if (!camera || !cameraOffset || !xrOrigin) return;
+            xrOrigin.updateMatrixWorld(true);
+
+            // Compute ray through the tracked scannable image screen pixel in camera local space
+            const ndcX = normX * 2 - 1;
+            const ndcY = -(normY * 2 - 1);
+            const rayLocal = new THREE.Vector3(ndcX, ndcY, 0.5).unproject(camera);
+            const camWorld = new THREE.Vector3();
+            camera.getWorldPosition(camWorld);
+            const rayDirWorld = rayLocal.sub(camWorld).normalize();
+
+            // Place Camera Offset so the fixed Trackables origin (0,0,0) projects exactly onto (normX, normY)
+            cameraOffset.position.copy(rayDirWorld).multiplyScalar(-distance);
             xrOrigin.updateMatrixWorld(true);
         }
 
-        // Transform real-world reticle tracking data into XR Origin 6DoF coordinates via One-Euro filtering (zero sliding & zero jitter)
-        function applyXROriginTransform(normX, normY, radiusNorm, isInstant, now) {
-            if (!xrOrigin || !cameraOffset || !camera) return;
-            const ts = now || performance.now();
-
-            if (isInstant) {
+        function applyXROriginTransform(normX, normY, radiusNorm, immediate, nowMs) {
+            const t = nowMs || performance.now();
+            if (immediate) {
+                xrOriginState.filterX.reset(normX, t);
+                xrOriginState.filterY.reset(normY, t);
+                xrOriginState.filterScale.reset(radiusNorm, t);
                 xrOriginState.smoothedNormX = normX;
                 xrOriginState.smoothedNormY = normY;
                 xrOriginState.trackedScaleNorm = radiusNorm;
-                xrOriginState.trackedDistance = INITIAL_ANCHOR_DIST;
-                xrOriginState.filterX.reset(normX, ts);
-                xrOriginState.filterY.reset(normY, ts);
-                xrOriginState.filterScale.reset(radiusNorm, ts);
-                applyXROriginCameraLock();
-                return;
-            }
-
-            // One-Euro filter: smooths tiny sensor noise when still, tracks with zero lag when moving
-            xrOriginState.smoothedNormX = xrOriginState.filterX.filter(normX, ts);
-            xrOriginState.smoothedNormY = xrOriginState.filterY.filter(normY, ts);
-
-            // Smoothly update physical camera-to-image distance so portal scale stays glued 1:1 to the scannable image
-            if (radiusNorm && radiusNorm > 0.015 && xrOriginState.referenceRadiusNorm > 0.015) {
-                const filteredR = xrOriginState.filterScale.filter(radiusNorm, ts);
-                xrOriginState.trackedScaleNorm = filteredR;
-                xrOriginState.trackedDistance = THREE.MathUtils.clamp(
-                    INITIAL_ANCHOR_DIST * (xrOriginState.referenceRadiusNorm / filteredR),
-                    0.32,
-                    3.2
-                );
-            }
-
-            applyXROriginCameraLock();
-        }
-
-        // Continuously track the scannable image on every new camera video frame and keep XR Origin locked
-        function updateXROriginTracking(now) {
-            if (!currentTarget || !camera) return;
-
-            const video = document.getElementById('camera-feed');
-            if (!video || video.readyState < 2 || !video.videoWidth) return;
-
-            // Only run computer-vision tracking when the camera feed delivers a fresh video frame
-            const curVideoTime = video.currentTime;
-            if (curVideoTime === xrOriginState.lastVideoTime) {
-                // While the same video frame is still displayed, keep the portal pinned to that video frame's exact pixels
-                if (xrOriginState.isReticleLocked && xrOriginState.lastMatchVideoTime === curVideoTime) {
-                    applyXROriginCameraLock();
-                }
-                return;
-            }
-            xrOriginState.lastVideoTime = curVideoTime;
-
-            const frame = captureLuminanceFrame();
-            if (!frame) return;
-
-            // Predict where the scannable image should appear using the updated mobile gyroscope pose
-            const projected = currentTarget.position.clone().project(camera);
-            let predNormX = lastDetectedNormX;
-            let predNormY = lastDetectedNormY;
-            if (projected.z < 1 && Math.abs(projected.x) <= 1.25 && Math.abs(projected.y) <= 1.25) {
-                predNormX = (projected.x + 1) * 0.5;
-                predNormY = (1 - projected.y) * 0.5;
-            }
-
-            const rollDelta = getCameraScreenUpAngle() - xrOriginState.anchorScreenUpAngle;
-            let det = null;
-
-            if (reticleTemplate.valid) {
-                // Primary tracker: roll-compensated sub-pixel ZNCC visual image template tracking
-                const doWideSearch = lostTrackFrames >= 3;
-                det = trackReticleTemplate(
-                    frame,
-                    predNormX,
-                    predNormY,
-                    lastDetectedNormX,
-                    lastDetectedNormY,
-                    rollDelta,
-                    doWideSearch
-                );
-
-                // If completely lost for several frames, also try radial disc detection verified by ZNCC
-                if (!det && lostTrackFrames >= 6 && (lostTrackFrames % 3 === 0)) {
-                    const radialCand = scanFullFrameForReticle(frame, xrOriginState.trackedScaleNorm);
-                    if (radialCand) {
-                        const minDim = Math.min(frame.width, frame.height);
-                        const testScore = evaluateZNCC(
-                            frame,
-                            radialCand.normX * frame.width,
-                            radialCand.normY * frame.height,
-                            THREE.MathUtils.clamp(radialCand.radiusNorm * minDim * 1.65, 8, minDim * 0.45),
-                            Math.cos(rollDelta),
-                            Math.sin(rollDelta),
-                            false
-                        );
-                        if (testScore >= 0.55) {
-                            det = radialCand;
-                        }
-                    }
-                }
             } else {
-                // Fallback if template could not be captured at spawn: try capturing once the camera settles
-                det = detectReticleInRegion(frame, predNormX, predNormY, 0.22, xrOriginState.trackedScaleNorm) ||
-                      scanFullFrameForReticle(frame, xrOriginState.trackedScaleNorm);
-                if (det) {
-                    captureReticleTemplate(frame, det.normX, det.normY, det.radiusNorm);
-                    xrOriginState.anchorScreenUpAngle = getCameraScreenUpAngle();
-                }
+                xrOriginState.smoothedNormX = xrOriginState.filterX.filter(normX, t);
+                xrOriginState.smoothedNormY = xrOriginState.filterY.filter(normY, t);
+                xrOriginState.trackedScaleNorm = xrOriginState.filterScale.filter(radiusNorm, t);
             }
 
-            if (!det) {
-                lostTrackFrames++;
-                // Release screen-pinning when the scannable image leaves the camera view so the portal stays naturally in world space
-                xrOriginState.isReticleLocked = false;
-                return;
-            }
+            // Solve real-world camera distance from reticle apparent scale so 3D portal scale stays constant
+            const ratio = xrOriginState.referenceRadiusNorm / Math.max(xrOriginState.trackedScaleNorm, 0.035);
+            xrOriginState.trackedDistance = THREE.MathUtils.clamp(INITIAL_ANCHOR_DIST * ratio, 0.38, 2.4);
 
-            const wasLost = !xrOriginState.isReticleLocked && lostTrackFrames >= 3;
-            lastDetectedNormX = det.normX;
-            lastDetectedNormY = det.normY;
-            lostTrackFrames = 0;
-            xrOriginState.isReticleLocked = true;
-            xrOriginState.lastMatchVideoTime = curVideoTime;
-
-            // Snap cleanly on re-acquisition after being off-screen; One-Euro filter during continuous lock
-            applyXROriginTransform(det.normX, det.normY, det.radiusNorm, wasLost, now);
-            maintainPortalScale(currentTarget);
+            applyXROriginCameraLock(xrOriginState.smoothedNormX, xrOriginState.smoothedNormY, xrOriginState.trackedDistance);
         }
 
-        // Keep the 3D environment and occluder box locked at the Trackables origin with constant physical scale
         function maintainPortalScale(target) {
             if (!target) return;
+            // Portal & occluder box remain permanently fixed at world (0,0,0) and constant doubled physical scale
             target.position.set(0, 0, 0);
             target.quaternion.copy(anchorQuaternion);
             target.scale.setScalar(PORTAL_BASE_SCALE);
         }
 
+        function updateXROriginTracking(nowMs) {
+            if (!currentTarget || !xrOriginState.isReticleLocked) return;
+
+            const video = document.getElementById('camera-feed');
+            if (!video || video.readyState < 2) return;
+
+            // Only run ZNCC template match when a fresh video frame arrives
+            if (video.currentTime !== xrOriginState.lastVideoTime) {
+                xrOriginState.lastVideoTime = video.currentTime;
+                const frame = captureLuminanceFrame();
+                if (frame) {
+                    // Gyro-predicted screen position of origin (0,0,0) for rapid phone motion
+                    const proj = new THREE.Vector3(0, 0, 0).project(camera);
+                    let predX = lastDetectedNormX;
+                    let predY = lastDetectedNormY;
+                    if (proj.z < 1 && Math.abs(proj.x) <= 1.2 && Math.abs(proj.y) <= 1.2) {
+                        predX = THREE.MathUtils.clamp((proj.x + 1) * 0.5, 0.08, 0.92);
+                        predY = THREE.MathUtils.clamp((1 - proj.y) * 0.5, 0.08, 0.92);
+                    }
+
+                    const rollDelta = getCameraScreenUpAngle() - xrOriginState.anchorScreenUpAngle;
+                    let det = reticleTemplate.valid
+                        ? trackReticleTemplate(frame, predX, predY, xrOriginState.trackedScaleNorm, rollDelta)
+                        : null;
+
+                    if (!det && lostTrackFrames >= 6) {
+                        det = detectReticleInRegion(frame, predX, predY, 0.28, xrOriginState.trackedScaleNorm)
+                            || scanFullFrameForReticle(frame, xrOriginState.trackedScaleNorm);
+                    }
+
+                    if (det) {
+                        lostTrackFrames = 0;
+                        lastDetectedNormX = det.normX;
+                        lastDetectedNormY = det.normY;
+                        xrOriginState.lastMatchVideoTime = video.currentTime;
+                        applyXROriginTransform(det.normX, det.normY, det.radiusNorm, false, nowMs);
+                        return;
+                    } else {
+                        lostTrackFrames++;
+                    }
+                }
+            }
+
+            // Between video frames while still locked, re-apply camera ray lock with latest gyro pose
+            if (lostTrackFrames < 4) {
+                applyXROriginCameraLock(xrOriginState.smoothedNormX, xrOriginState.smoothedNormY, xrOriginState.trackedDistance);
+            }
+        }
+
         // ============================================================
-        // 8. SCANNER FLOW & TARGET SPAWNING
+        // 8. SCANNER FLOW, UI STATE TRANSITIONS & TARGET SPAWNING
         // ============================================================
+        function updateTimerDisplay(sec) {
+            const bg = document.getElementById('timer-value-bg');
+            const fg = document.getElementById('timer-value-fg');
+            const text = String(Math.max(0, sec));
+            if (bg) bg.textContent = text;
+            if (fg) fg.textContent = text;
+        }
+
+        function updateHoldRingProgress(powerPercent, charging) {
+            const ring = document.getElementById('bottom-hold-ring');
+            if (!ring) return;
+            ring.classList.toggle('charging', !!charging);
+            const segments = ring.querySelectorAll('.ring-segment');
+            const litCount = charging ? Math.ceil((powerPercent / 100) * segments.length) : 0;
+            segments.forEach((seg, idx) => {
+                seg.classList.toggle('active', idx < litCount);
+            });
+        }
+
+        function showARBrowsingUI() {
+            uiPhase = 'browsing';
+            isGameOver = false;
+            isCountdownActive = false;
+            timeLeft = ROUND_DURATION_SEC;
+            lastDisplayedSecond = ROUND_DURATION_SEC;
+            updateTimerDisplay(ROUND_DURATION_SEC);
+
+            const frameBorder = document.getElementById('ar-frame-border');
+            const browsingBadge = document.getElementById('ar-browsing-badge');
+            const gameTimeBadge = document.getElementById('game-time-badge');
+            const verticalSlider = document.getElementById('vertical-power-slider');
+            const bottomHoldArea = document.getElementById('bottom-hold-area');
+            const tapHoldText = document.getElementById('tap-hold-text');
+            const gameOverOverlay = document.getElementById('game-over-overlay');
+
+            if (frameBorder) frameBorder.style.display = 'block';
+            if (browsingBadge) browsingBadge.style.display = 'flex';
+            if (gameTimeBadge) gameTimeBadge.style.display = 'none';
+            if (verticalSlider) verticalSlider.style.display = 'none';
+            if (gameOverOverlay) gameOverOverlay.style.display = 'none';
+            if (bottomHoldArea) bottomHoldArea.style.display = 'flex';
+
+            if (tapHoldTimerId) {
+                clearTimeout(tapHoldTimerId);
+                tapHoldTimerId = null;
+            }
+            if (tapHoldText) {
+                tapHoldText.style.display = 'inline-block';
+                tapHoldText.classList.remove('visible');
+                // Reveal "Tap and Hold" exactly 0.5 seconds after AR Browsing UI appears
+                tapHoldTimerId = setTimeout(() => {
+                    if (uiPhase === 'browsing') {
+                        tapHoldText.classList.add('visible');
+                    }
+                }, 500);
+            }
+            updateHoldRingProgress(0, false);
+        }
+
+        function showGameTimeUI() {
+            if (uiPhase === 'gametime' || uiPhase === 'gameover') return;
+            uiPhase = 'gametime';
+            isCountdownActive = true;
+            timeLeft = ROUND_DURATION_SEC;
+            lastDisplayedSecond = ROUND_DURATION_SEC;
+            updateTimerDisplay(ROUND_DURATION_SEC);
+
+            if (tapHoldTimerId) {
+                clearTimeout(tapHoldTimerId);
+                tapHoldTimerId = null;
+            }
+
+            const frameBorder = document.getElementById('ar-frame-border');
+            const browsingBadge = document.getElementById('ar-browsing-badge');
+            const gameTimeBadge = document.getElementById('game-time-badge');
+            const verticalSlider = document.getElementById('vertical-power-slider');
+            const bottomHoldArea = document.getElementById('bottom-hold-area');
+            const tapHoldText = document.getElementById('tap-hold-text');
+            const gameOverOverlay = document.getElementById('game-over-overlay');
+
+            if (frameBorder) frameBorder.style.display = 'block';
+            if (browsingBadge) browsingBadge.style.display = 'none';
+            if (tapHoldText) {
+                tapHoldText.classList.remove('visible');
+                tapHoldText.style.display = 'none';
+            }
+            if (gameTimeBadge) gameTimeBadge.style.display = 'flex';
+            if (verticalSlider) verticalSlider.style.display = 'flex';
+            if (bottomHoldArea) bottomHoldArea.style.display = 'flex';
+            if (gameOverOverlay) gameOverOverlay.style.display = 'none';
+        }
+
+        function showGameOverUI() {
+            if (uiPhase === 'gameover') return;
+            uiPhase = 'gameover';
+            isGameOver = true;
+            isCountdownActive = false;
+            isCharging = false;
+            currentPower = 0;
+
+            const fill = document.getElementById('power-fill');
+            if (fill) fill.style.height = '0%';
+            updateHoldRingProgress(0, false);
+
+            const frameBorder = document.getElementById('ar-frame-border');
+            const browsingBadge = document.getElementById('ar-browsing-badge');
+            const gameTimeBadge = document.getElementById('game-time-badge');
+            const verticalSlider = document.getElementById('vertical-power-slider');
+            const bottomHoldArea = document.getElementById('bottom-hold-area');
+            const gameOverOverlay = document.getElementById('game-over-overlay');
+            const finalScoreEl = document.getElementById('final-score-value');
+
+            if (frameBorder) frameBorder.style.display = 'block';
+            if (browsingBadge) browsingBadge.style.display = 'none';
+            if (gameTimeBadge) gameTimeBadge.style.display = 'none';
+            if (verticalSlider) verticalSlider.style.display = 'none';
+            if (bottomHoldArea) bottomHoldArea.style.display = 'none';
+
+            // Display the exact score shown on the 3D box display
+            if (finalScoreEl) finalScoreEl.textContent = String(score);
+            if (gameOverOverlay) gameOverOverlay.style.display = 'flex';
+        }
+
         function startScanningForReticle() {
+            uiPhase = 'scanning';
             isScanningMarker = true;
             scanDetectHits = 0;
             scanAccumX = 0;
@@ -2113,17 +2083,8 @@
 
             spawnTargetOnReticle(detectedResult);
 
-            // Reveal Game HUD
-            const topBanner = document.getElementById('top-banner');
-            const bottomSlider = document.getElementById('bottom-slider');
-            if (topBanner) {
-                topBanner.style.opacity = '1';
-                topBanner.style.pointerEvents = 'auto';
-            }
-            if (bottomSlider) {
-                bottomSlider.style.opacity = '1';
-                bottomSlider.style.pointerEvents = 'auto';
-            }
+            // Show AR Browsing UI once the camera is active and 3D portal + occluder box spawn in
+            showARBrowsingUI();
 
             randomizeTargetPower();
             isGameActive = true;
@@ -2161,10 +2122,10 @@
                 captureReticleTemplate(spawnFrame, spawnNormX, spawnNormY, spawnRadiusNorm);
             }
 
-            // Place the XR Origin camera at the tracked real-world offset from origin (0, 0, 0) immediately (no settle freeze)
+            // Place the XR Origin camera at the tracked real-world offset from origin (0, 0, 0)
             applyXROriginTransform(spawnNormX, spawnNormY, spawnRadiusNorm, true, performance.now());
 
-            // Use the built high-detail portal directly (preserves all InstancedMesh instanceColor buffers in r128)
+            // Use the built high-detail portal directly (preserves all InstancedMesh instanceColor buffers)
             const targetPortal = targetTemplateMesh;
             targetPortal.position.set(0, 0, 0);
 
@@ -2185,13 +2146,13 @@
         }
 
         // ============================================================
-        // 9. POWER SLIDER & FRISBEE THROW / BASKET ENTRY ANIMATION
+        // 9. SLINGSHOT POWER METER & FRISBEE BASKET-ENTRY ANIMATION
         // ============================================================
         function randomizeTargetPower() {
             targetPower = Math.floor(25 + Math.random() * 50);
             const targetLine = document.getElementById('target-line');
             if (targetLine) {
-                targetLine.style.left = targetPower + '%';
+                targetLine.style.bottom = targetPower + '%';
             }
         }
 
@@ -2215,6 +2176,12 @@
         function throwFrisbee(powerPercent) {
             if (!frisbeeMesh || frisbeeActive || !isGameActive || isGameOver) return;
 
+            // Transition from AR Browsing UI to Game Time UI & start the 10s countdown on launch
+            if (uiPhase === 'browsing') {
+                showGameTimeUI();
+            }
+
+            // Purple line hitting the green target line scores on the disc golf basket
             frisbeeIsHit = Math.abs(powerPercent - targetPower) <= tolerance;
             frisbeeActive = true;
             frisbeePhase = 'flying';
@@ -2230,7 +2197,6 @@
             camera.getWorldPosition(camWorldPos);
             camera.getWorldQuaternion(camWorldQuat);
 
-            // Launch frisbee slightly below the camera center
             const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(camWorldQuat).normalize();
             const up = new THREE.Vector3(0, 1, 0).applyQuaternion(camWorldQuat).normalize();
             const right = new THREE.Vector3(1, 0, 0).applyQuaternion(camWorldQuat).normalize();
@@ -2249,7 +2215,6 @@
                 const basket = currentTarget.getObjectByName('disc-golf-basket');
                 if (chains) {
                     chains.getWorldPosition(frisbeeTargetPoint);
-                    // Aim directly into the center of the hanging chains
                     frisbeeTargetPoint.y -= 0.011 * (currentTarget.scale.y || PORTAL_BASE_SCALE);
                 } else if (basket) {
                     basket.getWorldPosition(frisbeeTargetPoint);
@@ -2258,7 +2223,6 @@
                     frisbeeTargetPoint.copy(currentTarget.position);
                 }
             } else {
-                // Miss trajectory based on under-power vs over-power
                 const powerDelta = (powerPercent - targetPower) / 100;
                 const missDist = currentTarget ? currentTarget.position.distanceTo(camWorldPos) + 0.35 : 1.3;
                 frisbeeTargetPoint.copy(camWorldPos)
@@ -2267,7 +2231,7 @@
                     .addScaledVector(up, powerDelta * 0.65);
             }
 
-            // Parabolic arc control point so the frisbee glides cleanly down into the basket
+            // Smooth parabolic arc into the basket chains
             frisbeeControlPoint.lerpVectors(frisbeeStartPos, frisbeeTargetPoint, 0.5);
             frisbeeControlPoint.y += 0.16;
         }
@@ -2279,7 +2243,6 @@
                 frisbeeFlightTime += dt;
                 const t = Math.min(frisbeeFlightTime / frisbeeFlightDuration, 1);
 
-                // Quadratic Bezier interpolation
                 const invT = 1 - t;
                 frisbeeMesh.position.set(
                     invT * invT * frisbeeStartPos.x + 2 * invT * t * frisbeeControlPoint.x + t * t * frisbeeTargetPoint.x,
@@ -2287,35 +2250,30 @@
                     invT * invT * frisbeeStartPos.z + 2 * invT * t * frisbeeControlPoint.z + t * t * frisbeeTargetPoint.z
                 );
 
-                // Spin and scale down cleanly to match basket proportions
+                // Perspective scaling down to match the disc golf basket proportions
                 frisbeeMesh.rotation.y += dt * 18;
-                const s = THREE.MathUtils.lerp(0.85, 0.18, t);
-                frisbeeMesh.scale.setScalar(s);
+                frisbeeMesh.scale.setScalar(THREE.MathUtils.lerp(0.85, 0.18, t));
 
                 if (t >= 1) {
                     if (frisbeeIsHit) {
-                        // Enter chains & drop into basket tray
                         frisbeePhase = 'entering';
                         frisbeeEnterTime = 0;
                         frisbeeDropStart.copy(frisbeeTargetPoint);
                         frisbeeDropEnd.copy(frisbeeTargetPoint);
                         frisbeeDropEnd.y -= 0.028 * (currentTarget ? currentTarget.scale.y : PORTAL_BASE_SCALE);
 
-                        score += 1;
-                        updateBlockScoreboard(score);
-                        showScorePopup();
+                        if (!isGameOver) {
+                            score += 1;
+                            updateBlockScoreboard(score);
+                            const finalScoreEl = document.getElementById('final-score-value');
+                            if (finalScoreEl) finalScoreEl.textContent = String(score);
+                            showScorePopup();
+                        }
                     } else {
-                        // Miss completed
                         frisbeeActive = false;
                         frisbeePhase = 'idle';
                         frisbeeMesh.visible = false;
-                        misses += 1;
-
-                        if (misses >= 20) {
-                            isGameOver = true;
-                            const overlay = document.getElementById('continue-overlay');
-                            if (overlay) overlay.style.display = 'flex';
-                        } else {
+                        if (!isGameOver) {
                             randomizeTargetPower();
                         }
                     }
@@ -2325,7 +2283,6 @@
                 const t = Math.min(frisbeeEnterTime / frisbeeEnterDuration, 1);
                 const easeOut = 1 - Math.pow(1 - t, 2);
 
-                // Drop into the lower catching tray while settling flat
                 frisbeeMesh.position.lerpVectors(frisbeeDropStart, frisbeeDropEnd, easeOut);
                 frisbeeMesh.rotation.y += dt * (10 * (1 - t));
                 frisbeeMesh.scale.setScalar(THREE.MathUtils.lerp(0.18, 0.16, easeOut));
@@ -2343,27 +2300,39 @@
                 if (t >= 1) {
                     if (currentTarget) {
                         const chains = currentTarget.getObjectByName('basket-chains');
-                        if (chains) {
-                            chains.rotation.set(0, 0, 0);
-                        }
+                        if (chains) chains.rotation.set(0, 0, 0);
                     }
                     frisbeeActive = false;
                     frisbeePhase = 'idle';
                     frisbeeMesh.visible = false;
-                    randomizeTargetPower();
+                    if (!isGameOver) {
+                        randomizeTargetPower();
+                    }
                 }
             }
         }
 
         // ============================================================
-        // 10. GAME LIFECYCLE (START / CONTINUE / MAIN LOOP)
+        // 10. GAME LIFECYCLE (START / RESTART / MAIN ANIMATION LOOP)
         // ============================================================
-        function continueGame() {
-            misses = 0;
-            isGameOver = false;
-            const overlay = document.getElementById('continue-overlay');
-            if (overlay) overlay.style.display = 'none';
+        function restartRound() {
+            if (uiPhase !== 'gameover') return;
+            score = 0;
+            updateBlockScoreboard(0);
+            const finalScoreEl = document.getElementById('final-score-value');
+            if (finalScoreEl) finalScoreEl.textContent = '0';
+
+            frisbeeActive = false;
+            frisbeePhase = 'idle';
+            if (frisbeeMesh) frisbeeMesh.visible = false;
+
+            currentPower = 0;
+            isCharging = false;
+            const fill = document.getElementById('power-fill');
+            if (fill) fill.style.height = '0%';
+
             randomizeTargetPower();
+            showARBrowsingUI();
         }
 
         function startGame() {
@@ -2377,7 +2346,7 @@
                 });
             }
 
-            // Hide Start button immediately
+            // Fade out & hide Start button
             const scanBtn = document.getElementById('scan-btn');
             if (scanBtn) {
                 scanBtn.style.opacity = '0';
@@ -2385,23 +2354,27 @@
                 setTimeout(() => { scanBtn.style.display = 'none'; }, 360);
             }
 
-            // Initialize Three.js & XR Origin right away, and start camera feed asynchronously
             initThreeJS();
             startCameraFeed();
             startScanningForReticle();
+
+            if (!isAnimationLoopStarted) {
+                isAnimationLoopStarted = true;
+                lastTime = performance.now();
+                requestAnimationFrame(animate);
+            }
         }
 
         function animate(now) {
             requestAnimationFrame(animate);
 
-            const dt = Math.min((now - lastTime) / 1000, 0.05);
+            const dt = Math.min(Math.max((now - lastTime) / 1000, 0), 0.05);
             lastTime = now;
 
-            // Update mobile gyroscope controls when available
+            // Update mobile gyroscope orientation or desktop look fallback
             if (controls && controls.deviceOrientation && controls.deviceOrientation.alpha !== null) {
                 controls.update();
             } else if (camera) {
-                // Desktop drag-look fallback
                 camera.rotation.order = 'YXZ';
                 camera.rotation.y = desktopYaw;
                 camera.rotation.x = desktopPitch;
@@ -2415,7 +2388,6 @@
             // Active live reticle scanning during the scanning phase (averaged across 4 consistent frames)
             if (isScanningMarker && (now - lastScanCheckTime >= 60)) {
                 lastScanCheckTime = now;
-                // Prioritize the center scanner frame, then fall back to full-frame search
                 const frame = captureLuminanceFrame();
                 const det = frame
                     ? (detectReticleInRegion(frame, 0.5, 0.5, 0.24, 0) || scanFullFrameForReticle(frame, 0))
@@ -2455,13 +2427,27 @@
                 }
             }
 
-            // Transform real-world reticle tracking data via XR Origin so the 3D portal stays anchored at constant scale
+            // Continuously lock 3D environment & occluder box to scannable image via ZNCC + One-Euro + XR Origin
             if (currentTarget) {
                 updateXROriginTracking(now);
                 maintainPortalScale(currentTarget);
             }
 
-            // Update Power Slider Charge
+            // Update 10-Second Game Time Countdown
+            if (isCountdownActive && uiPhase === 'gametime' && !isGameOver) {
+                timeLeft -= dt;
+                const displaySec = Math.max(0, Math.ceil(timeLeft));
+                if (displaySec !== lastDisplayedSecond) {
+                    lastDisplayedSecond = displaySec;
+                    updateTimerDisplay(displaySec);
+                }
+                if (timeLeft <= 0) {
+                    updateTimerDisplay(0);
+                    showGameOverUI();
+                }
+            }
+
+            // Update Vertical Slingshot Power Meter & Segmented Ring Charge
             if (isCharging && isGameActive && !isGameOver && !frisbeeActive) {
                 currentPower += powerDirection * chargeSpeed * dt;
                 if (currentPower >= 100) {
@@ -2472,7 +2458,8 @@
                     powerDirection = 1;
                 }
                 const fill = document.getElementById('power-fill');
-                if (fill) fill.style.width = currentPower + '%';
+                if (fill) fill.style.height = currentPower + '%';
+                updateHoldRingProgress(currentPower, true);
             }
 
             // Update Frisbee Flight & Basket-Entry Animation
@@ -2486,12 +2473,12 @@
         // ============================================================
         // 11. MOBILE-SAFE INPUT & BUTTON EVENT LISTENERS
         // ============================================================
-        document.addEventListener('DOMContentLoaded', () => {
+        window.onload = function () {
             const scanBtn = document.getElementById('scan-btn');
-            const continueBtn = document.getElementById('continue-btn');
+            const gameOverCard = document.getElementById('game-over-card');
             const scannerFrame = document.getElementById('scanner-frame');
 
-            // Direct mobile & desktop Start Game button listeners
+            // Start Game button listeners (mobile touch + desktop click)
             if (scanBtn) {
                 const handleStart = (e) => {
                     e.preventDefault();
@@ -2502,18 +2489,18 @@
                 scanBtn.addEventListener('touchend', handleStart, { passive: false });
             }
 
-            // Continue button after 20 misses
-            if (continueBtn) {
-                const handleContinue = (e) => {
+            // Game Over card tap-to-replay listeners
+            if (gameOverCard) {
+                const handleRestart = (e) => {
                     e.preventDefault();
                     e.stopPropagation();
-                    continueGame();
+                    restartRound();
                 };
-                continueBtn.addEventListener('click', handleContinue);
-                continueBtn.addEventListener('touchend', handleContinue, { passive: false });
+                gameOverCard.addEventListener('click', handleRestart);
+                gameOverCard.addEventListener('touchend', handleRestart, { passive: false });
             }
 
-            // Manual tap-to-scan on the green reticle frame
+            // Manual tap-to-scan on the green reticle scanner frame
             if (scannerFrame) {
                 const handleManualScan = (e) => {
                     e.preventDefault();
@@ -2527,13 +2514,14 @@
                 scannerFrame.addEventListener('touchend', handleManualScan, { passive: false });
             }
 
-            // Hold-to-charge & release-to-throw power slider controls
+            // Hold-to-charge & release-to-throw slingshot power meter controls
             const beginCharge = (e) => {
                 if (!isGameActive || isGameOver || frisbeeActive) return;
-                if (e.target && e.target.closest('button')) return;
+                if (e.target && e.target.closest('button, #game-over-card, #scanner-frame')) return;
                 isCharging = true;
                 currentPower = 0;
                 powerDirection = 1;
+                updateHoldRingProgress(0, true);
             };
 
             const releaseCharge = () => {
@@ -2542,7 +2530,8 @@
                 const launchedPower = currentPower;
                 currentPower = 0;
                 const fill = document.getElementById('power-fill');
-                if (fill) fill.style.width = '0%';
+                if (fill) fill.style.height = '0%';
+                updateHoldRingProgress(0, false);
                 throwFrisbee(launchedPower);
             };
 
@@ -2583,7 +2572,7 @@
             });
 
             window.addEventListener('contextmenu', (e) => e.preventDefault());
-        });
+        };
     </script>
 </body>
 </html>
