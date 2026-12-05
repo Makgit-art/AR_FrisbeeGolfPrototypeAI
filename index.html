@@ -2722,23 +2722,24 @@
                 worldAnchor.lookAt(tmpVecA);
             }
 
-            // Match the 3D occluder box & environment physical dimensions 1:1 to the scannable image on screen
+            // Scale the 3D occluder box & environment to 2x the scannable image dimensions on screen
+            const DIORAMA_SIZE_MULTIPLIER = 2.0;
             const fovRad = THREE.MathUtils.degToRad(camera.fov);
             const visibleWorldH = 2 * ANCHOR_DEPTH * Math.tan(fovRad * 0.5);
             const unitsPerScreenPx = visibleWorldH / Math.max(window.innerHeight, 1);
-            const targetWorldH = Math.max(0.45, Math.min(2.6, screenH * unitsPerScreenPx));
+            const targetWorldH = Math.max(0.90, Math.min(5.2, screenH * unitsPerScreenPx * DIORAMA_SIZE_MULTIPLIER));
             const anchorScale = targetWorldH / builtBoxH;
             worldAnchor.scale.setScalar(anchorScale);
 
-            // Tighten shadow frustum to the exact scaled diorama size for crisp outdoor shadows
+            // Tighten shadow frustum to the exact 2x scaled diorama size for crisp outdoor shadows
             if (dioramaSunRef) {
-                const sBound = Math.max(builtBoxW, builtBoxH, builtBoxDepth) * anchorScale * 0.85;
+                const sBound = Math.max(builtBoxW, builtBoxH, builtBoxDepth) * anchorScale * 0.90;
                 dioramaSunRef.shadow.camera.left = -sBound;
                 dioramaSunRef.shadow.camera.right = sBound;
                 dioramaSunRef.shadow.camera.top = sBound;
                 dioramaSunRef.shadow.camera.bottom = -sBound;
                 dioramaSunRef.shadow.camera.near = Math.max(0.15, 0.35 * anchorScale);
-                dioramaSunRef.shadow.camera.far = Math.max(3.5, 5.5 * anchorScale);
+                dioramaSunRef.shadow.camera.far = Math.max(4.5, 6.5 * anchorScale);
                 dioramaSunRef.shadow.camera.updateProjectionMatrix();
             }
 
