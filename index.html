@@ -1019,7 +1019,7 @@
         }
 
         // Ready hover pose for the player's frisbee in front of the open occluder portal
-        const FRISBEE_READY_LOCAL = new THREE.Vector3(0, -0.58, 0.44);
+        const FRISBEE_READY_LOCAL = new THREE.Vector3(0, -0.74, 0.44);
 
         // High-detail dappled spring grass texture matching topview_2.jpg & 45-degree renders
         function createGrassTexture() {
@@ -1173,7 +1173,7 @@
             return geom;
         }
 
-        // Build all foliage clusters into a single high-density shadow-casting InstancedMesh (1 GPU draw call)
+        // Build all foliage clusters into a single high-density shadow-casting InstancedMesh using ONLY leaves (no 3D spheres)
         function buildBatchedFoliageCanopies(clusterSpecs, parentGroup) {
             const totalLeaves = clusterSpecs.reduce((acc, s) => acc + s.count, 0);
             const leafGeom = createBotanicalLeafGeometry();
@@ -1188,11 +1188,6 @@
             instancedLeaves.castShadow = true;
             instancedLeaves.receiveShadow = true;
 
-            const coreMat = new THREE.MeshStandardMaterial({
-                color: 0x220e09,
-                roughness: 0.96
-            });
-
             const dummy = new THREE.Object3D();
             const color = new THREE.Color();
 
@@ -1205,17 +1200,6 @@
             clusterSpecs.forEach((spec, cIdx) => {
                 const { pos, rx, ry, rz, count, leafScale } = spec;
 
-                // Small deep-espresso inner shadow core so clusters never look hollow
-                const core = new THREE.Mesh(new THREE.IcosahedronGeometry(Math.min(rx, ry, rz) * 0.48, 1), coreMat);
-                core.position.copy(pos);
-                core.scale.set(
-                    rx / Math.min(rx, ry, rz),
-                    ry / Math.min(rx, ry, rz),
-                    rz / Math.min(rx, ry, rz)
-                );
-                core.castShadow = true;
-                parentGroup.add(core);
-
                 let seed = 2027 + cIdx * 131;
                 const rand = () => {
                     seed = (seed * 16807) % 2147483647;
@@ -1227,8 +1211,8 @@
                     const v = rand();
                     const theta = u * Math.PI * 2;
                     const phi = Math.acos(2 * v - 1);
-                    // Pack leaves densely on outer shell with organic volumetric depth
-                    const shell = 0.56 + Math.pow(rand(), 0.55) * 0.50;
+                    // Populate both inner shaded volume and outer crown purely with individual leaves
+                    const shell = 0.22 + Math.pow(rand(), 0.56) * 0.80;
 
                     const nx = Math.sin(phi) * Math.cos(theta);
                     const ny = Math.cos(phi);
@@ -1245,17 +1229,17 @@
                         theta + (rand() - 0.5) * 1.2,
                         (rand() - 0.5) * Math.PI * 1.4
                     );
-                    const s = leafScale * (0.72 + rand() * 0.68);
+                    const s = leafScale * (0.76 + rand() * 0.68);
                     dummy.scale.set(s, s * (0.9 + rand() * 0.35), s);
                     dummy.updateMatrix();
                     instancedLeaves.setMatrixAt(cursor, dummy.matrix);
 
-                    // Top-down sunlight & radial ambient occlusion matching topview_2.jpg + frontview_2.jpg
+                    // Top-down sunlight & volumetric interior leaf shading matching the Blender renders
                     const upFactor = (ny + 1) * 0.5;
-                    const outerFactor = (shell - 0.56) / 0.50;
-                    const litScore = upFactor * 0.68 + outerFactor * 0.32 + (rand() - 0.5) * 0.14;
+                    const outerFactor = Math.max(0, (shell - 0.22) / 0.80);
+                    const litScore = upFactor * 0.56 + outerFactor * 0.44 + (rand() - 0.5) * 0.14;
 
-                    if (litScore > 0.63) {
+                    if (litScore > 0.64) {
                         color.setHex(topSunPalette[Math.floor(rand() * topSunPalette.length)]);
                     } else if (litScore > 0.38) {
                         color.setHex(midTonePalette[Math.floor(rand() * midTonePalette.length)]);
@@ -1274,17 +1258,17 @@
             parentGroup.add(instancedLeaves);
         }
 
-        // Crossed 3D grass tuft mesh instanced across the slab (skipping the concrete footpath)
-        function build3DGrassTufts(grassW, grassD, grassCenterZ, floorY, pathCurve, pathHalfW, parentGroup) {
-            // Two crossed tapered grass blades per tuft instance scaled proportionally to diorama width
+        // Crossed 3D grass tuft mesh instanced across the full occluder floor (skipping footpath & scoreboard pocket)
+        function build3DGrassTufts(boxW, frontZ, backZ, floorY, pathCurve, pathHalfW, sbMaxX, sbBackZ, parentGroup) {
+            // Two crossed tapered grass blades per tuft instance
             const tuftGeom = new THREE.BufferGeometry();
             const verts = new Float32Array([
                 // Blade A
-                -0.010, 0, 0,   0.010, 0, 0,   0.0015, 0.044, 0.004,
+                -0.011, 0, 0,   0.011, 0, 0,   0.0018, 0.048, 0.004,
                 // Blade B (crossed 65 deg)
-                -0.005, 0, -0.009,   0.005, 0, 0.009,  -0.003, 0.040, -0.0035,
+                -0.0055, 0, -0.010,   0.0055, 0, 0.010,  -0.0032, 0.044, -0.0038,
                 // Blade C (short side sprout)
-                -0.007, 0, 0.0045,   0.007, 0, -0.0045,   0.0085, 0.032, 0.0055
+                -0.0075, 0, 0.005,   0.0075, 0, -0.005,   0.009, 0.035, 0.006
             ]);
             tuftGeom.setAttribute('position', new THREE.BufferAttribute(verts, 3));
             tuftGeom.computeVertexNormals();
@@ -1297,7 +1281,7 @@
 
             // Pre-sample footpath points for quick exclusion test
             const pathSamples = pathCurve.getPoints(48);
-            const pathClearSq = (pathHalfW + 0.02) * (pathHalfW + 0.02);
+            const pathClearSq = (pathHalfW + 0.022) * (pathHalfW + 0.022);
 
             const validSpots = [];
             let seed = 8821;
@@ -1306,14 +1290,17 @@
                 return (seed - 1) / 2147483646;
             };
 
-            const minX = -grassW * 0.49;
-            const maxX = grassW * 0.49;
-            const minZ = grassCenterZ - grassD * 0.49;
-            const maxZ = grassCenterZ + grassD * 0.49;
+            const minX = -boxW * 0.49;
+            const maxX = boxW * 0.49;
+            const minZ = backZ + 0.025;
+            const maxZ = frontZ - 0.02;
 
-            for (let i = 0; i < 1850; i++) {
+            for (let i = 0; i < 2100; i++) {
                 const gx = minX + rand() * (maxX - minX);
                 const gz = minZ + rand() * (maxZ - minZ);
+
+                // Keep tufts clear of the front-left scoreboard pocket
+                if (gx < sbMaxX + 0.02 && gz > sbBackZ - 0.02) continue;
 
                 // Keep tufts off the smooth concrete footpath
                 let onPath = false;
@@ -1340,8 +1327,8 @@
                 const sp = validSpots[i];
                 dummy.position.set(sp.x, floorY - 0.002, sp.z);
                 dummy.rotation.set((rand() - 0.5) * 0.25, rand() * Math.PI * 2, (rand() - 0.5) * 0.25);
-                const sc = 0.72 + rand() * 0.82;
-                dummy.scale.set(sc, 0.75 + rand() * 0.72, sc);
+                const sc = 0.75 + rand() * 0.85;
+                dummy.scale.set(sc, 0.78 + rand() * 0.74, sc);
                 dummy.updateMatrix();
                 tufts.setMatrixAt(i, dummy.matrix);
 
@@ -1418,25 +1405,27 @@
             return group;
         }
 
-        // Build recessed 3D park environment faithfully matching all Blender reference dimensions + borderless open-front AR occluder box
+        // Build recessed 3D park environment sized to completely fill & fit cleanly inside the borderless AR occluder box
         function buildHoleInTheWallEnvironment() {
-            // Exact Blender reference unit scale: W = grass width (1.20), D = 1.60 * W (1.92), Tallest Tree = 1.65 * W (1.98)
-            const W = 1.20;
-            const grassW = W;
-            const grassD = 1.60 * W; // 1.92 (exact 1 : 1.60 aspect ratio from topview & side views)
-            const grassFrontZ = -0.44;
-            const grassBackZ = grassFrontZ - grassD; // -2.36
-            const grassCenterZ = (grassFrontZ + grassBackZ) * 0.5; // -1.40
-            const floorY = -0.84;
+            // Exact occluder box cavity dimensions matched 1:1 to the open portal window
+            const boxW = 1.56;
+            const boxH = 2.56;
+            const boxDepth = 2.32;
+            const portalW = boxW;
+            const portalH = boxH;
+            const boxCenterY = 0.0;
+            const boxBottomY = boxCenterY - boxH * 0.5; // -1.28
+            const boxBackZ = -boxDepth;                 // -2.32
+            const shellOffset = 0.04;                   // Outward offset from interior cavity to prevent Z-fighting
 
-            // Open portal window sized to cleanly frame the entire Blender diorama (bottom of scoreboard to top of hero tree)
-            const portalW = 1.68;
-            const portalH = 2.48;
-            const boxW = 3.2;
-            const boxH = 3.8;
-            const boxDepth = 4.2;
-            const boxCenterY = 0.14;
-            const shellOffset = 0.06; // Outward offset from interior box to prevent Z-fighting
+            // Diorama unit scale (W) calibrated so the grass fills wall-to-wall & trees/props reach full box height cleanly
+            const W = 1.32;
+            const floorY = -1.00;
+            const grassW = boxW;           // 1.56 (fills entire occluder box width wall-to-wall)
+            const grassFrontZ = -0.18;     // Main lawn front edge meeting scoreboard back lip
+            const grassBackZ = boxBackZ;   // -2.32 (fills cleanly to back wall of occluder box)
+            const grassD = grassFrontZ - grassBackZ; // 2.14 (~1.62 * W, preserving Blender depth proportions)
+            const grassCenterZ = (grassFrontZ + grassBackZ) * 0.5;
 
             // --- A. BORDERLESS OPEN-FRONT ANTI-Z-FIGHTING AR OCCLUDER BOX ---
             const occluderMat = new THREE.MeshBasicMaterial({
@@ -1482,11 +1471,11 @@
             rightMask.renderOrder = -10;
             occluderGroup.add(rightMask);
 
-            // 2. Five-sided open-front exterior occluder shell (NO +Z front face & NO portal rim border)
+            // 2. Five-sided open-front exterior occluder shell (wraps tightly outside interior cavity with zero seam)
             const shellW = boxW + shellOffset * 2;
             const shellH = boxH + shellOffset * 2;
-            const shellD = boxDepth + shellOffset * 2;
-            const shellCenterZ = -boxDepth * 0.5 - 0.02;
+            const shellD = boxDepth + shellOffset;
+            const shellCenterZ = -shellD * 0.5;
 
             const leftShell = new THREE.Mesh(new THREE.PlaneGeometry(shellD, shellH), occluderMat);
             leftShell.rotation.y = -Math.PI / 2;
@@ -1514,25 +1503,25 @@
 
             const backShell = new THREE.Mesh(new THREE.PlaneGeometry(shellW, shellH), occluderMat);
             backShell.rotation.y = Math.PI;
-            backShell.position.set(0, boxCenterY, -boxDepth - shellOffset - 0.02);
+            backShell.position.set(0, boxCenterY, -shellD);
             backShell.renderOrder = -10;
             occluderGroup.add(backShell);
 
             worldAnchor.add(occluderGroup);
 
-            // --- B. INTERIOR SKYBOX, LOCAL SHADOW SUN & BLENDER-PROPORTIONED PARK DIORAMA ---
+            // --- B. INTERIOR SKYBOX, LOCAL SHADOW SUN & FIT-TO-BOX PARK DIORAMA ---
             const interiorGroup = new THREE.Group();
 
             // Local overhead shadow-casting sun anchored to worldAnchor so shadows match the Blender diorama
             const dioramaSun = new THREE.DirectionalLight(0xfff6e5, 1.48);
-            dioramaSun.position.set(0.55, 3.6, -0.35);
+            dioramaSun.position.set(0.55, 3.4, -0.25);
             dioramaSun.castShadow = true;
             dioramaSun.shadow.mapSize.width = 1024;
             dioramaSun.shadow.mapSize.height = 1024;
-            dioramaSun.shadow.camera.near = 0.6;
-            dioramaSun.shadow.camera.far = 6.8;
-            dioramaSun.shadow.camera.left = -1.35;
-            dioramaSun.shadow.camera.right = 1.35;
+            dioramaSun.shadow.camera.near = 0.5;
+            dioramaSun.shadow.camera.far = 6.5;
+            dioramaSun.shadow.camera.left = -1.45;
+            dioramaSun.shadow.camera.right = 1.45;
             dioramaSun.shadow.camera.top = 1.85;
             dioramaSun.shadow.camera.bottom = -1.45;
             dioramaSun.shadow.bias = -0.0015;
@@ -1543,15 +1532,15 @@
             dioramaSun.target = sunTarget;
             interiorGroup.add(dioramaSun);
 
-            // Soft daytime sky backdrop inside the portal box
+            // Soft daytime sky backdrop flush with the occluder box walls
             const skyCanvas = document.createElement('canvas');
             skyCanvas.width = 64;
             skyCanvas.height = 256;
             const sCtx = skyCanvas.getContext('2d');
             const skyGrad = sCtx.createLinearGradient(0, 0, 0, 256);
             skyGrad.addColorStop(0.0, '#4CA8ED');
-            skyGrad.addColorStop(0.45, '#9BD7FA');
-            skyGrad.addColorStop(0.76, '#DCF2FF');
+            skyGrad.addColorStop(0.48, '#9BD7FA');
+            skyGrad.addColorStop(0.78, '#DCF2FF');
             skyGrad.addColorStop(1.0, '#C7E2B8');
             sCtx.fillStyle = skyGrad;
             sCtx.fillRect(0, 0, 64, 256);
@@ -1563,16 +1552,16 @@
                 new THREE.BoxGeometry(boxW, boxH, boxDepth),
                 skyMat
             );
-            interiorSkyBox.position.set(0, boxCenterY, -boxDepth * 0.5 - 0.02);
+            interiorSkyBox.position.set(0, boxCenterY, -boxDepth * 0.5);
             interiorGroup.add(interiorSkyBox);
 
-            // Subtle drifting clouds high in the sky
+            // Subtle drifting clouds placed cleanly inside the upper rear of the occluder skybox
             cloudsGroup = new THREE.Group();
             const cloudMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
             const cloudConfigs = [
-                [-0.82, 1.56, -3.2, 0.78],
-                [0.72,  1.66, -3.5, 0.86],
-                [0.04,  1.48, -3.7, 0.68]
+                [-0.42, 1.06, -2.06, 0.42],
+                [0.44,  1.12, -2.14, 0.46],
+                [0.02,  1.00, -2.18, 0.36]
             ];
             cloudConfigs.forEach(([cx, cy, cz, s]) => {
                 const c = new THREE.Group();
@@ -1587,33 +1576,52 @@
             });
             interiorGroup.add(cloudsGroup);
 
-            // 1. Rectangular Lush Textured Grass Slab (1.00 W x 1.60 W x 0.035 W) + 3D Grass Tufts + Pale Back Trim
+            // 1. Full-Fit Textured Grass Slab & Solid Turf Base Filling Bottom of Occluder Box (Wall-to-Wall & Floor-Flush)
             const grassTex = createGrassTexture();
-            const grassThickness = 0.035 * W; // 0.042
+            const grassThickness = floorY - boxBottomY; // 0.28 (solid base straight down to bottom of occluder box)
             const grassTopMat = new THREE.MeshStandardMaterial({ map: grassTex, roughness: 0.94 });
-            const grassEdgeMat = new THREE.MeshStandardMaterial({ color: 0x3b6e22, roughness: 0.95 });
+            const grassEdgeMat = new THREE.MeshStandardMaterial({ color: 0x355f1e, roughness: 0.95 });
             const grassBackTrimMat = new THREE.MeshStandardMaterial({ color: 0xdfe8d2, roughness: 0.88 });
+
+            // Main lawn block spanning full width (boxW) from scoreboard seam (-0.18) to back wall (-2.32)
             const grassSlab = new THREE.Mesh(
                 new THREE.BoxGeometry(grassW, grassThickness, grassD),
                 [grassEdgeMat, grassEdgeMat, grassTopMat, grassEdgeMat, grassEdgeMat, grassBackTrimMat]
             );
-            grassSlab.position.set(0, floorY - grassThickness * 0.5, grassCenterZ);
+            grassSlab.position.set(0, boxBottomY + grassThickness * 0.5, grassCenterZ);
             grassSlab.receiveShadow = true;
             interiorGroup.add(grassSlab);
 
-            // Crisp pale-white back border strip visible along the rear edge in backview_2.jpg & topview_2.jpg
+            // Front-right lawn extension filling cleanly up to the portal opening (z = -0.005) beside the scoreboard
+            const sbW = 0.74;
+            const sbRightX = -boxW * 0.5 + sbW + 0.01; // -0.03
+            const frontExtW = boxW * 0.5 - sbRightX;   // 0.81
+            const frontExtD = Math.abs(grassFrontZ) - 0.005;
+            const frontRightGrass = new THREE.Mesh(
+                new THREE.BoxGeometry(frontExtW, grassThickness, frontExtD),
+                [grassEdgeMat, grassEdgeMat, grassTopMat, grassEdgeMat, grassEdgeMat, grassEdgeMat]
+            );
+            frontRightGrass.position.set(
+                sbRightX + frontExtW * 0.5,
+                boxBottomY + grassThickness * 0.5,
+                -0.005 - frontExtD * 0.5
+            );
+            frontRightGrass.receiveShadow = true;
+            interiorGroup.add(frontRightGrass);
+
+            // Crisp pale-white back border strip along the rear edge matching backview_2.jpg & topview_2.jpg
             const backBorderStrip = new THREE.Mesh(
-                new THREE.BoxGeometry(grassW + 0.008, grassThickness + 0.006, 0.032),
+                new THREE.BoxGeometry(grassW, 0.048, 0.034),
                 grassBackTrimMat
             );
-            backBorderStrip.position.set(0, floorY - grassThickness * 0.45, grassBackZ + 0.015);
+            backBorderStrip.position.set(0, floorY - 0.022, grassBackZ + 0.018);
             backBorderStrip.receiveShadow = true;
             interiorGroup.add(backBorderStrip);
 
             // Helper to map normalized Blender slab depth fraction f in [0 (front), 1 (back)] to worldAnchor Z
             const zAt = (f) => grassFrontZ - f * grassD;
 
-            // 2. Smooth Thick Curved Off-White Concrete Footpath (exact U-arc proportions from topview_2.jpg)
+            // 2. Smooth Thick Curved Off-White Concrete Footpath Sweeping Wall-to-Wall Inside the Occluder Box
             const pathTex = createFootpathTexture();
             const pathTopMat = new THREE.MeshStandardMaterial({
                 map: pathTex,
@@ -1624,23 +1632,23 @@
                 color: 0x95b8b6,
                 roughness: 0.82
             });
-            const pathHalfW = 0.088 * W; // Total path width = 0.176 W
+            const pathHalfW = 0.088 * W;
             const pathPoints = [
-                new THREE.Vector3(-grassW * 0.5 - 0.005, floorY, zAt(0.43)),
-                new THREE.Vector3(-0.29 * W,             floorY, zAt(0.30)),
-                new THREE.Vector3(0.01 * W,              floorY, zAt(0.24)),
-                new THREE.Vector3(0.28 * W,              floorY, zAt(0.29)),
-                new THREE.Vector3(0.42 * W,              floorY, zAt(0.41)),
-                new THREE.Vector3(grassW * 0.5 + 0.005,  floorY, zAt(0.51))
+                new THREE.Vector3(-boxW * 0.5 + 0.005, floorY, zAt(0.43)),
+                new THREE.Vector3(-0.29 * boxW,        floorY, zAt(0.28)),
+                new THREE.Vector3(0.01 * boxW,         floorY, zAt(0.22)),
+                new THREE.Vector3(0.27 * boxW,         floorY, zAt(0.27)),
+                new THREE.Vector3(0.41 * boxW,         floorY, zAt(0.40)),
+                new THREE.Vector3(boxW * 0.5 - 0.005,  floorY, zAt(0.51))
             ];
             const pathCurve = new THREE.CatmullRomCurve3(pathPoints);
             const footpathMesh = createCurvedFootpath(pathCurve, pathHalfW, 0.016, pathTopMat, pathSideMat);
             interiorGroup.add(footpathMesh);
 
-            // Populate 3D fuzzy grass tufts across the entire lawn (excluding the footpath)
-            build3DGrassTufts(grassW, grassD, grassCenterZ, floorY, pathCurve, pathHalfW, interiorGroup);
+            // Populate 3D fuzzy grass tufts across the entire lawn (excluding footpath & scoreboard pocket)
+            build3DGrassTufts(boxW, -0.01, grassBackZ, floorY, pathCurve, pathHalfW, sbRightX, grassFrontZ, interiorGroup);
 
-            // 3. Three Sculpted Organic Olive-Trunk Trees Matching Exact Blender Proportions
+            // 3. Three Sculpted Organic Olive-Trunk Trees Fitted Cleanly Inside the Occluder Box
             const oliveTrunkMat = new THREE.MeshStandardMaterial({
                 color: 0x456022,
                 roughness: 0.78,
@@ -1654,8 +1662,8 @@
 
             const canopySpecs = [];
 
-            // --- TREE 1: Tallest Hero Tree (Total Height = 1.65 W ≈ 1.03 x Grass Depth) ---
-            const t1X = -0.23 * W;
+            // --- TREE 1: Tallest Hero Tree (Reaches Cleanly Near Top of Occluder Box Without Clipping) ---
+            const t1X = -0.24 * boxW;
             const t1Z = zAt(0.79);
             const tree1 = new THREE.Group();
             tree1.position.set(t1X, floorY, t1Z);
@@ -1666,7 +1674,7 @@
                 new THREE.Vector3(-0.012 * W, 0.42 * W,  0.006 * W),
                 new THREE.Vector3(-0.024 * W, 0.88 * W, -0.012 * W),
                 new THREE.Vector3(-0.036 * W, 1.20 * W, -0.024 * W),
-                new THREE.Vector3(-0.056 * W, 1.44 * W, -0.030 * W)
+                new THREE.Vector3(-0.054 * W, 1.44 * W, -0.030 * W)
             ], 0.065 * W, 0.026 * W, 22, 12, 0.030 * W, oliveTrunkMat));
 
             // Dramatic upper Y-fork sweeping right then curving steeply up to the second high crown
@@ -1677,7 +1685,7 @@
                 new THREE.Vector3(0.215 * W,  1.38 * W,  0.072 * W)
             ], 0.044 * W, 0.023 * W, 16, 10, 0.0, oliveTrunkMat));
 
-            // Prominent lower forward-sweeping arm (clearly visible in leftSideView_2.jpg & 45degreeLeft_2.jpg)
+            // Prominent lower forward-sweeping arm
             tree1.add(createOrganicLimbMesh([
                 new THREE.Vector3(-0.006 * W, 0.45 * W, 0.012 * W),
                 new THREE.Vector3(0.024 * W,  0.56 * W, 0.22 * W),
@@ -1687,25 +1695,20 @@
 
             interiorGroup.add(tree1);
 
-            // Tree 1 canopy clusters (in interiorGroup coordinates)
+            // Tree 1 pure-leaf canopy clusters (increased density, zero inner spheres)
             canopySpecs.push(
-                // Top-left highest hero crown (top reaches floorY + 1.66 W)
-                { pos: new THREE.Vector3(t1X - 0.065 * W, floorY + 1.47 * W, t1Z - 0.025 * W), rx: 0.21 * W, ry: 0.195 * W, rz: 0.205 * W, count: 230, leafScale: 0.056 * W },
-                // Top-right Y-fork crown
-                { pos: new THREE.Vector3(t1X + 0.215 * W, floorY + 1.38 * W, t1Z + 0.075 * W), rx: 0.195 * W, ry: 0.185 * W, rz: 0.195 * W, count: 210, leafScale: 0.054 * W },
-                // Tucked central lower-crown lobe between the Y-fork
-                { pos: new THREE.Vector3(t1X + 0.060 * W, floorY + 1.25 * W, t1Z + 0.100 * W), rx: 0.145 * W, ry: 0.135 * W, rz: 0.145 * W, count: 145, leafScale: 0.050 * W },
-                // Lush lower front-left overhanging canopy above the footpath bend (prominent in topview_2.jpg)
-                { pos: new THREE.Vector3(t1X - 0.010 * W, floorY + 0.84 * W, t1Z + 0.480 * W), rx: 0.22 * W, ry: 0.205 * W, rz: 0.215 * W, count: 245, leafScale: 0.056 * W }
+                { pos: new THREE.Vector3(t1X - 0.060 * W, floorY + 1.46 * W, t1Z - 0.020 * W), rx: 0.205 * W, ry: 0.190 * W, rz: 0.200 * W, count: 310, leafScale: 0.058 * W },
+                { pos: new THREE.Vector3(t1X + 0.215 * W, floorY + 1.37 * W, t1Z + 0.075 * W), rx: 0.195 * W, ry: 0.185 * W, rz: 0.195 * W, count: 280, leafScale: 0.056 * W },
+                { pos: new THREE.Vector3(t1X + 0.060 * W, floorY + 1.24 * W, t1Z + 0.100 * W), rx: 0.145 * W, ry: 0.135 * W, rz: 0.145 * W, count: 195, leafScale: 0.052 * W },
+                { pos: new THREE.Vector3(t1X - 0.008 * W, floorY + 0.84 * W, t1Z + 0.480 * W), rx: 0.215 * W, ry: 0.200 * W, rz: 0.210 * W, count: 325, leafScale: 0.058 * W }
             );
 
-            // --- TREE 2: Medium Center-Right Multi-Forked Tree (Total Height ≈ 1.12 W) ---
-            const t2X = 0.02 * W;
+            // --- TREE 2: Medium Center-Right Multi-Forked Tree ---
+            const t2X = 0.02 * boxW;
             const t2Z = zAt(0.67);
             const tree2 = new THREE.Group();
             tree2.position.set(t2X, floorY, t2Z);
 
-            // Sturdy flared central trunk
             tree2.add(createOrganicLimbMesh([
                 new THREE.Vector3(0.0,       0.0,       0.0),
                 new THREE.Vector3(0.006 * W, 0.34 * W,  0.006 * W),
@@ -1713,7 +1716,6 @@
                 new THREE.Vector3(0.036 * W, 0.88 * W, -0.048 * W)
             ], 0.056 * W, 0.026 * W, 18, 12, 0.025 * W, oliveTrunkMat));
 
-            // Horizontal forward-reaching elbow branch curling upward (distinctive in leftSideView_2.jpg & rigthsideview_2.jpg)
             tree2.add(createOrganicLimbMesh([
                 new THREE.Vector3(0.006 * W,  0.41 * W, 0.012 * W),
                 new THREE.Vector3(-0.048 * W, 0.42 * W, 0.165 * W),
@@ -1721,7 +1723,6 @@
                 new THREE.Vector3(-0.090 * W, 0.56 * W, 0.315 * W)
             ], 0.029 * W, 0.015 * W, 14, 9, 0.0, oliveTwigMat));
 
-            // Low-right sweeping upward branch (seen behind lamp post in frontview_2.jpg & backview_2.jpg)
             tree2.add(createOrganicLimbMesh([
                 new THREE.Vector3(0.006 * W, 0.33 * W, 0.0),
                 new THREE.Vector3(0.150 * W, 0.45 * W, 0.090 * W),
@@ -1729,43 +1730,35 @@
                 new THREE.Vector3(0.280 * W, 0.74 * W, 0.180 * W)
             ], 0.034 * W, 0.017 * W, 14, 9, 0.0, oliveTrunkMat));
 
-            // Upper-left angled fork branch
             tree2.add(createOrganicLimbMesh([
                 new THREE.Vector3(0.012 * W,  0.62 * W, 0.0),
                 new THREE.Vector3(-0.088 * W, 0.74 * W, 0.075 * W),
                 new THREE.Vector3(-0.145 * W, 0.85 * W, 0.125 * W)
             ], 0.029 * W, 0.016 * W, 12, 9, 0.0, oliveTwigMat));
 
-            // Upper-right back crown fork
             tree2.add(createOrganicLimbMesh([
                 new THREE.Vector3(0.018 * W, 0.68 * W, -0.012 * W),
                 new THREE.Vector3(0.165 * W, 0.78 * W, -0.060 * W),
-                new THREE.Vector3(0.270 * W, 0.87 * W, -0.090 * W)
+                new THREE.Vector3(0.265 * W, 0.87 * W, -0.090 * W)
             ], 0.031 * W, 0.017 * W, 12, 9, 0.0, oliveTrunkMat));
 
             interiorGroup.add(tree2);
 
-            // Tree 2 canopy clusters
+            // Tree 2 pure-leaf canopy clusters
             canopySpecs.push(
-                // Small mid-front puff on the curling forward elbow branch
-                { pos: new THREE.Vector3(t2X - 0.095 * W, floorY + 0.59 * W, t2Z + 0.325 * W), rx: 0.11 * W, ry: 0.105 * W, rz: 0.11 * W, count: 95, leafScale: 0.044 * W },
-                // Lush mid-right canopy over the lamp post side (prominent in topview_2.jpg & frontview_2.jpg)
-                { pos: new THREE.Vector3(t2X + 0.280 * W, floorY + 0.79 * W, t2Z + 0.180 * W), rx: 0.205 * W, ry: 0.19 * W, rz: 0.205 * W, count: 215, leafScale: 0.053 * W },
-                // Center-left mid canopy
-                { pos: new THREE.Vector3(t2X - 0.135 * W, floorY + 0.88 * W, t2Z + 0.135 * W), rx: 0.165 * W, ry: 0.155 * W, rz: 0.165 * W, count: 160, leafScale: 0.050 * W },
-                // Upper-center-back canopy
-                { pos: new THREE.Vector3(t2X + 0.050 * W, floorY + 0.96 * W, t2Z - 0.075 * W), rx: 0.18 * W, ry: 0.168 * W, rz: 0.18 * W, count: 185, leafScale: 0.052 * W },
-                // Upper-right-back broad canopy completing the right foliage silhouette in topview_2.jpg
-                { pos: new THREE.Vector3(t2X + 0.285 * W, floorY + 0.89 * W, t2Z - 0.100 * W), rx: 0.195 * W, ry: 0.178 * W, rz: 0.19 * W, count: 190, leafScale: 0.052 * W }
+                { pos: new THREE.Vector3(t2X - 0.095 * W, floorY + 0.59 * W, t2Z + 0.325 * W), rx: 0.11 * W,  ry: 0.105 * W, rz: 0.11 * W,  count: 130, leafScale: 0.046 * W },
+                { pos: new THREE.Vector3(t2X + 0.275 * W, floorY + 0.79 * W, t2Z + 0.180 * W), rx: 0.200 * W, ry: 0.188 * W, rz: 0.200 * W, count: 285, leafScale: 0.055 * W },
+                { pos: new THREE.Vector3(t2X - 0.135 * W, floorY + 0.88 * W, t2Z + 0.135 * W), rx: 0.165 * W, ry: 0.155 * W, rz: 0.165 * W, count: 215, leafScale: 0.052 * W },
+                { pos: new THREE.Vector3(t2X + 0.050 * W, floorY + 0.96 * W, t2Z - 0.075 * W), rx: 0.180 * W, ry: 0.168 * W, rz: 0.180 * W, count: 245, leafScale: 0.054 * W },
+                { pos: new THREE.Vector3(t2X + 0.275 * W, floorY + 0.89 * W, t2Z - 0.100 * W), rx: 0.190 * W, ry: 0.175 * W, rz: 0.185 * W, count: 255, leafScale: 0.054 * W }
             );
 
-            // --- TREE 3: Slender Delicate Sapling Tree (Back-Right, Total Height ≈ 0.76 W) ---
-            const t3X = 0.34 * W;
+            // --- TREE 3: Slender Delicate Sapling Tree (Back-Right, Fitted Inside Right Occluder Wall) ---
+            const t3X = 0.30 * boxW;
             const t3Z = zAt(0.72);
             const tree3 = new THREE.Group();
             tree3.position.set(t3X, floorY, t3Z);
 
-            // Slender main sapling stem
             tree3.add(createOrganicLimbMesh([
                 new THREE.Vector3(0.0,       0.0,       0.0),
                 new THREE.Vector3(0.0,       0.32 * W,  0.0),
@@ -1773,14 +1766,12 @@
                 new THREE.Vector3(0.012 * W, 0.69 * W, -0.012 * W)
             ], 0.019 * W, 0.009 * W, 14, 8, 0.007 * W, oliveTwigMat));
 
-            // Right-outer delicate twig ending in tiny puff (far right in frontview_2.jpg, far left in backview_2.jpg)
             tree3.add(createOrganicLimbMesh([
                 new THREE.Vector3(0.0,       0.30 * W, 0.0),
-                new THREE.Vector3(0.088 * W, 0.36 * W, 0.020 * W),
-                new THREE.Vector3(0.150 * W, 0.43 * W, 0.032 * W)
+                new THREE.Vector3(0.082 * W, 0.36 * W, 0.020 * W),
+                new THREE.Vector3(0.142 * W, 0.43 * W, 0.032 * W)
             ], 0.010 * W, 0.005 * W, 8, 6, 0.0, oliveTwigMat));
 
-            // Left-inward twig curving toward Tree 2
             tree3.add(createOrganicLimbMesh([
                 new THREE.Vector3(0.0,        0.29 * W, 0.0),
                 new THREE.Vector3(-0.085 * W, 0.39 * W, 0.050 * W),
@@ -1789,17 +1780,17 @@
 
             interiorGroup.add(tree3);
 
-            // Tree 3 tiny neat sapling puffs
+            // Tree 3 pure-leaf sapling puffs
             canopySpecs.push(
-                { pos: new THREE.Vector3(t3X + 0.012 * W, floorY + 0.73 * W, t3Z - 0.012 * W), rx: 0.092 * W, ry: 0.086 * W, rz: 0.092 * W, count: 78, leafScale: 0.038 * W },
-                { pos: new THREE.Vector3(t3X + 0.160 * W, floorY + 0.45 * W, t3Z + 0.032 * W), rx: 0.046 * W, ry: 0.043 * W, rz: 0.046 * W, count: 36, leafScale: 0.031 * W },
-                { pos: new THREE.Vector3(t3X - 0.150 * W, floorY + 0.50 * W, t3Z + 0.095 * W), rx: 0.068 * W, ry: 0.062 * W, rz: 0.068 * W, count: 52, leafScale: 0.034 * W }
+                { pos: new THREE.Vector3(t3X + 0.012 * W, floorY + 0.73 * W, t3Z - 0.012 * W), rx: 0.092 * W, ry: 0.086 * W, rz: 0.092 * W, count: 105, leafScale: 0.040 * W },
+                { pos: new THREE.Vector3(t3X + 0.150 * W, floorY + 0.45 * W, t3Z + 0.032 * W), rx: 0.046 * W, ry: 0.043 * W, rz: 0.046 * W, count: 52,  leafScale: 0.033 * W },
+                { pos: new THREE.Vector3(t3X - 0.150 * W, floorY + 0.50 * W, t3Z + 0.095 * W), rx: 0.068 * W, ry: 0.062 * W, rz: 0.068 * W, count: 72,  leafScale: 0.036 * W }
             );
 
-            // Build all 12 foliage clusters across the 3 trees in one GPU-friendly instanced draw call
+            // Build all 12 foliage clusters across the 3 trees purely out of leaves in one instanced draw call
             buildBatchedFoliageCanopies(canopySpecs, interiorGroup);
 
-            // 4. Tall Dark Reddish-Brown Square Park Lamp Post (Height = 0.74 W, rotated diagonally along footpath)
+            // 4. Tall Dark Reddish-Brown Square Park Lamp Post (Rotated Diagonally Along Footpath)
             const lampGroup = new THREE.Group();
             const lampPostMat = new THREE.MeshStandardMaterial({
                 color: 0x3b0f0b,
@@ -1815,8 +1806,8 @@
                 lampPostMat, lampPostMat, lampTopRustMat, lampPostMat, lampPostMat, lampPostMat
             ];
 
-            const lampH = 0.74 * W; // 0.888
-            const lampPostW = 0.045 * W; // 0.054
+            const lampH = 0.74 * W;
+            const lampPostW = 0.045 * W;
             const lampPost = new THREE.Mesh(new THREE.BoxGeometry(lampPostW, lampH, lampPostW), lampPostMat);
             lampPost.position.y = lampH * 0.5;
             lampPost.castShadow = true;
@@ -1837,11 +1828,11 @@
             lampGlow.position.set(-0.048 * W, lampH - 0.064 * W, 0);
 
             lampGroup.add(lampPost, lampHead, lampCap, lampGlow);
-            lampGroup.position.set(0.22 * W, floorY, zAt(0.27));
+            lampGroup.position.set(0.22 * boxW, floorY, zAt(0.26));
             lampGroup.rotation.y = 0.52;
             interiorGroup.add(lampGroup);
 
-            // 5. Olive-Green Ribbed Trash Bin (Height = 0.125 W) + Teal-Slate Square Pad
+            // 5. Olive-Green Ribbed Trash Bin + Teal-Slate Square Pad
             const binGroup = new THREE.Group();
             const padMesh = new THREE.Mesh(
                 new THREE.BoxGeometry(0.118 * W, 0.014 * W, 0.118 * W),
@@ -1853,8 +1844,8 @@
 
             const binMat = new THREE.MeshStandardMaterial({ color: 0x3b6226, roughness: 0.54, metalness: 0.14 });
             const binRimMat = new THREE.MeshStandardMaterial({ color: 0x2b4a1b, roughness: 0.48, metalness: 0.18 });
-            const binH = 0.125 * W; // 0.15
-            const binR = 0.044 * W; // 0.053
+            const binH = 0.125 * W;
+            const binR = 0.044 * W;
             const binBody = new THREE.Mesh(new THREE.CylinderGeometry(binR, binR * 0.94, binH, 18), binMat);
             binBody.position.y = binH * 0.5 + 0.008 * W;
             binBody.castShadow = true;
@@ -1876,10 +1867,10 @@
             binInterior.position.y = binH + 0.010 * W;
 
             binGroup.add(padMesh, binBody, binRingTop, binRingMid, binInterior);
-            binGroup.position.set(0.11 * W, floorY, zAt(0.34));
+            binGroup.position.set(0.11 * boxW, floorY, zAt(0.33));
             interiorGroup.add(binGroup);
 
-            // 6. Purple-Topped 3D Disc Golf Basket (Height = 0.21 W, exact scale relative to bin & lamp post)
+            // 6. Purple-Topped 3D Disc Golf Basket
             basketGroup = new THREE.Group();
             const poleMat = new THREE.MeshStandardMaterial({ color: 0x56606d, metalness: 0.65, roughness: 0.35 });
             const purpleBandMat = new THREE.MeshStandardMaterial({
@@ -1891,8 +1882,8 @@
             const trayMat = new THREE.MeshStandardMaterial({ color: 0x8992a0, metalness: 0.62, roughness: 0.36 });
             const chainMat = new THREE.MeshStandardMaterial({ color: 0xe6edf4, metalness: 0.85, roughness: 0.22 });
 
-            const bH = 0.21 * W; // 0.252
-            const bR = 0.062 * W; // 0.074
+            const bH = 0.21 * W;
+            const bR = 0.062 * W;
             const baseDisk = new THREE.Mesh(new THREE.CylinderGeometry(bR * 0.62, bR * 0.72, 0.010 * W, 16), poleMat);
             baseDisk.position.y = 0.005 * W;
             const centerPole = new THREE.Mesh(new THREE.CylinderGeometry(0.0065 * W, 0.0065 * W, bH, 12), poleMat);
@@ -1937,15 +1928,15 @@
             }
 
             basketGroup.add(baseDisk, centerPole, trayBottom, trayRim, topBand, topCap, basketChainsGroup);
-            const basketX = -0.17 * W;
-            const basketZ = zAt(0.52);
+            const basketX = -0.17 * boxW;
+            const basketZ = zAt(0.51);
             basketGroup.position.set(basketX, floorY, basketZ);
             interiorGroup.add(basketGroup);
 
             // Sync scoring target point to the purple-topped basket's chains
             basketTargetLocal.set(basketX, floorY + bH * 0.72, basketZ);
 
-            // 7. Front-Left Magenta-Plum Scoreboard Block with Pale Pink Top (0.56 W x 0.24 W x 0.13 W, overhanging front-left)
+            // 7. Front-Left Magenta-Plum Scoreboard Block with Pale Pink Top (Fitted Snugly Inside Front-Left of Occluder Box)
             const scoreboardGroup = new THREE.Group();
             const sbTex = createScoreboardTexture(0);
 
@@ -1962,9 +1953,8 @@
                 purpleSideMat  // -Z
             ];
 
-            const sbW = 0.56 * W; // 0.672
-            const sbH = 0.24 * W; // 0.288
-            const sbD = 0.13 * W; // 0.156
+            const sbH = floorY - boxBottomY + 0.015; // 0.295 (flush from occluder floor up to lawn surface)
+            const sbD = Math.abs(grassFrontZ) - 0.03; // 0.15 (sits cleanly inside front portal plane z = -0.025)
             const scoreBox = new THREE.Mesh(new THREE.BoxGeometry(sbW, sbH, sbD), scoreBoxMaterials);
             scoreBox.castShadow = true;
             scoreBox.receiveShadow = true;
@@ -1978,8 +1968,11 @@
             backLip.position.set(0, sbH * 0.5 - 0.008, -sbD * 0.38);
             scoreboardGroup.add(backLip);
 
-            // Overhanging 0.12 W past the left edge of the grass, top nearly flush with grass slab, protruding forward of front edge
-            scoreboardGroup.position.set(-grassW * 0.5 - 0.12 * W + sbW * 0.5, floorY - sbH * 0.5 + 0.022, grassFrontZ + sbD * 0.36);
+            scoreboardGroup.position.set(
+                -boxW * 0.5 + sbW * 0.5 + 0.008,
+                boxBottomY + sbH * 0.5 + 0.005,
+                grassFrontZ + sbD * 0.5
+            );
             interiorGroup.add(scoreboardGroup);
 
             // Ensure all interior meshes render strictly AFTER the occluder depth mask (-10)
@@ -2733,15 +2726,15 @@
 
             if (frisbeeWillScore) {
                 // Smooth hyzer arc straight through the open hole into the purple-topped basket chains
-                frisbeeControlLocal.set(-0.20, 0.08, -0.52);
+                frisbeeControlLocal.set(-0.24, -0.06, -0.46);
                 frisbeeEndLocal.copy(basketTargetLocal);
             } else {
-                // Miss short or overshoot based on how far off the purple line was from the green tick
+                // Miss short or overshoot based on how far off the purple line was from the green tick (kept inside occluder box)
                 const missRatio = Math.max(-1, Math.min(1, diff / 45));
-                const sideDrift = (diff >= 0 ? 0.34 : -0.32) + (Math.random() - 0.5) * 0.12;
-                const endZ = basketTargetLocal.z - missRatio * 0.78;
-                const endY = missRatio < 0 ? -0.78 : -0.62;
-                frisbeeControlLocal.set(sideDrift * 0.42, 0.14 + missRatio * 0.14, (frisbeeStartLocal.z + endZ) * 0.5);
+                const sideDrift = Math.max(-0.62, Math.min(0.62, (diff >= 0 ? 0.34 : -0.32) + (Math.random() - 0.5) * 0.12));
+                const endZ = Math.max(-2.14, Math.min(-0.32, basketTargetLocal.z - missRatio * 0.68));
+                const endY = missRatio < 0 ? -0.92 : -0.74;
+                frisbeeControlLocal.set(sideDrift * 0.42, 0.04 + missRatio * 0.14, (frisbeeStartLocal.z + endZ) * 0.5);
                 frisbeeEndLocal.set(sideDrift, endY, endZ);
             }
 
