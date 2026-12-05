@@ -994,15 +994,22 @@
             createScoreboardTexture(newScore);
         }
 
-        // Build recessed 3D Lake Aquitaine park + anti-Z-fighting AR occluder box
+        // Ready hover pose for the player's frisbee in front of the portal opening
+        const FRISBEE_READY_LOCAL = new THREE.Vector3(0, -0.52, 0.62);
+
+        // Build recessed 3D Lake Aquitaine park + open-front anti-Z-fighting AR occluder box
         function buildHoleInTheWallEnvironment() {
             const portalW = 1.38;
             const portalH = 1.66;
+            const rimThickness = 0.055;
+            const rimDepth = 0.14;
             const boxW = 3.4;
             const boxH = 3.0;
             const boxDepth = 5.4;
+            const shellOffset = 0.05; // Outward offset from interior box to prevent Z-fighting
 
-            // --- A. ANTI-Z-FIGHTING AR OCCLUDER SHELL (Hides Exterior Sides Behind Wall) ---
+            // --- A. OPEN-FRONT ANTI-Z-FIGHTING AR OCCLUDER BOX ---
+            // Writes depth only (no color) before interior meshes so the park only shows through the portal hole
             const occluderMat = new THREE.MeshBasicMaterial({
                 color: 0x000000,
                 colorWrite: false,
@@ -1011,73 +1018,108 @@
             });
 
             const occluderGroup = new THREE.Group();
-            const apronSize = 4.6;
+            const apronSize = 5.0;
+            const outerPortalW = portalW + rimThickness * 2;
+            const outerPortalH = portalH + rimThickness * 2;
 
-            // Front wall mask with rectangular cutout matching portalW x portalH
+            // 1. Front wall cutout apron (4 planes framing the portal opening; center stays 100% open)
             const topMask = new THREE.Mesh(
-                new THREE.PlaneGeometry(portalW + apronSize * 2, apronSize),
+                new THREE.PlaneGeometry(outerPortalW + apronSize * 2, apronSize),
                 occluderMat
             );
-            topMask.position.set(0, portalH * 0.5 + apronSize * 0.5, 0.01);
+            topMask.position.set(0, outerPortalH * 0.5 + apronSize * 0.5, 0.01);
             topMask.renderOrder = -10;
             occluderGroup.add(topMask);
 
             const bottomMask = new THREE.Mesh(
-                new THREE.PlaneGeometry(portalW + apronSize * 2, apronSize),
+                new THREE.PlaneGeometry(outerPortalW + apronSize * 2, apronSize),
                 occluderMat
             );
-            bottomMask.position.set(0, -portalH * 0.5 - apronSize * 0.5, 0.01);
+            bottomMask.position.set(0, -outerPortalH * 0.5 - apronSize * 0.5, 0.01);
             bottomMask.renderOrder = -10;
             occluderGroup.add(bottomMask);
 
             const leftMask = new THREE.Mesh(
-                new THREE.PlaneGeometry(apronSize, portalH),
+                new THREE.PlaneGeometry(apronSize, outerPortalH),
                 occluderMat
             );
-            leftMask.position.set(-portalW * 0.5 - apronSize * 0.5, 0, 0.01);
+            leftMask.position.set(-outerPortalW * 0.5 - apronSize * 0.5, 0, 0.01);
             leftMask.renderOrder = -10;
             occluderGroup.add(leftMask);
 
             const rightMask = new THREE.Mesh(
-                new THREE.PlaneGeometry(apronSize, portalH),
+                new THREE.PlaneGeometry(apronSize, outerPortalH),
                 occluderMat
             );
-            rightMask.position.set(portalW * 0.5 + apronSize * 0.5, 0, 0.01);
+            rightMask.position.set(outerPortalW * 0.5 + apronSize * 0.5, 0, 0.01);
             rightMask.renderOrder = -10;
             occluderGroup.add(rightMask);
 
-            // Outer bounding occluder box around the recessed park volume (offset outward by 0.04m to prevent Z-fighting)
-            const outerShellGeo = new THREE.BoxGeometry(boxW + 0.08, boxH + 0.08, boxDepth + 0.08);
-            const outerShell = new THREE.Mesh(outerShellGeo, occluderMat);
-            outerShell.position.set(0, 0, -boxDepth * 0.5 - 0.05);
-            outerShell.renderOrder = -10;
-            occluderGroup.add(outerShell);
+            // 2. Five-sided open-front exterior occluder shell (NO +Z front face so the hole is never blocked!)
+            // Outward normals hide the recessed diorama when viewed from oblique outside angles while staying
+            // back-face culled when looking into the portal from the front.
+            const shellW = boxW + shellOffset * 2;
+            const shellH = boxH + shellOffset * 2;
+            const shellD = boxDepth + shellOffset * 2;
+            const shellCenterZ = -boxDepth * 0.5 - 0.02;
+
+            const leftShell = new THREE.Mesh(new THREE.PlaneGeometry(shellD, shellH), occluderMat);
+            leftShell.rotation.y = -Math.PI / 2;
+            leftShell.position.set(-shellW * 0.5, 0, shellCenterZ);
+            leftShell.renderOrder = -10;
+            occluderGroup.add(leftShell);
+
+            const rightShell = new THREE.Mesh(new THREE.PlaneGeometry(shellD, shellH), occluderMat);
+            rightShell.rotation.y = Math.PI / 2;
+            rightShell.position.set(shellW * 0.5, 0, shellCenterZ);
+            rightShell.renderOrder = -10;
+            occluderGroup.add(rightShell);
+
+            const topShell = new THREE.Mesh(new THREE.PlaneGeometry(shellW, shellD), occluderMat);
+            topShell.rotation.x = -Math.PI / 2;
+            topShell.position.set(0, shellH * 0.5, shellCenterZ);
+            topShell.renderOrder = -10;
+            occluderGroup.add(topShell);
+
+            const bottomShell = new THREE.Mesh(new THREE.PlaneGeometry(shellW, shellD), occluderMat);
+            bottomShell.rotation.x = Math.PI / 2;
+            bottomShell.position.set(0, -shellH * 0.5, shellCenterZ);
+            bottomShell.renderOrder = -10;
+            occluderGroup.add(bottomShell);
+
+            const backShell = new THREE.Mesh(new THREE.PlaneGeometry(shellW, shellH), occluderMat);
+            backShell.rotation.y = Math.PI;
+            backShell.position.set(0, 0, -boxDepth - shellOffset - 0.02);
+            backShell.renderOrder = -10;
+            occluderGroup.add(backShell);
 
             worldAnchor.add(occluderGroup);
 
             // --- B. SUBTLE PORTAL RIM FRAME ("Hole in the Wall" Edge Depth) ---
-            const rimThickness = 0.055;
-            const rimDepth = 0.14;
             const rimMat = new THREE.MeshStandardMaterial({
                 color: 0x3b2f4a,
                 roughness: 0.65,
                 metalness: 0.15
             });
 
-            const rimTop = new THREE.Mesh(new THREE.BoxGeometry(portalW + rimThickness * 2, rimThickness, rimDepth), rimMat);
+            const rimTop = new THREE.Mesh(new THREE.BoxGeometry(outerPortalW, rimThickness, rimDepth), rimMat);
             rimTop.position.set(0, portalH * 0.5 + rimThickness * 0.5, -rimDepth * 0.5);
+            rimTop.renderOrder = 2;
             worldAnchor.add(rimTop);
 
-            const rimBottom = new THREE.Mesh(new THREE.BoxGeometry(portalW + rimThickness * 2, rimThickness, rimDepth), rimMat);
+            const rimBottom = new THREE.Mesh(new THREE.BoxGeometry(outerPortalW, rimThickness, rimDepth), rimMat);
             rimBottom.position.set(0, -portalH * 0.5 - rimThickness * 0.5, -rimDepth * 0.5);
+            rimBottom.renderOrder = 2;
             worldAnchor.add(rimBottom);
 
             const rimLeft = new THREE.Mesh(new THREE.BoxGeometry(rimThickness, portalH, rimDepth), rimMat);
             rimLeft.position.set(-portalW * 0.5 - rimThickness * 0.5, 0, -rimDepth * 0.5);
+            rimLeft.renderOrder = 2;
             worldAnchor.add(rimLeft);
 
             const rimRight = new THREE.Mesh(new THREE.BoxGeometry(rimThickness, portalH, rimDepth), rimMat);
             rimRight.position.set(portalW * 0.5 + rimThickness * 0.5, 0, -rimDepth * 0.5);
+            rimRight.renderOrder = 2;
             worldAnchor.add(rimRight);
 
             // --- C. INTERIOR SKYBOX & PARK DIORAMA ---
@@ -1103,7 +1145,7 @@
                 new THREE.BoxGeometry(boxW, boxH, boxDepth),
                 skyMat
             );
-            interiorSkyBox.position.set(0, 0, -boxDepth * 0.5 - 0.01);
+            interiorSkyBox.position.set(0, 0, -boxDepth * 0.5 - 0.02);
             interiorGroup.add(interiorSkyBox);
 
             // Floating fluffy clouds
@@ -1131,7 +1173,7 @@
             const grassMat = new THREE.MeshStandardMaterial({ color: 0x58b847, roughness: 0.92 });
             const grassFloor = new THREE.Mesh(new THREE.PlaneGeometry(boxW - 0.04, boxDepth - 0.04), grassMat);
             grassFloor.rotation.x = -Math.PI / 2;
-            grassFloor.position.set(0, -0.82, -boxDepth * 0.5);
+            grassFloor.position.set(0, -0.82, -boxDepth * 0.5 - 0.02);
             interiorGroup.add(grassFloor);
 
             // Rolling distant hills
@@ -1204,7 +1246,7 @@
             // --- D. 3D DISC GOLF BASKET ---
             basketGroup = new THREE.Group();
             const poleMat = new THREE.MeshStandardMaterial({ color: 0xd9dee3, metalness: 0.65, roughness: 0.3 });
-            const bandMat = new THREE.MeshStandardMaterial({ color: 0xffd026, roughness: 0.35, metalness: 0.25 });
+            const bandMat = new THREE.MeshStandardMaterial({ color: 0xffd026, roughness: 0.35, metalness: 0.25, side: THREE.DoubleSide });
             const trayMat = new THREE.MeshStandardMaterial({ color: 0xbac4cc, metalness: 0.55, roughness: 0.38 });
             const chainMat = new THREE.MeshStandardMaterial({ color: 0xe6edf2, metalness: 0.8, roughness: 0.25 });
 
@@ -1231,7 +1273,6 @@
 
             // Top Yellow Band
             const topBand = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.11, 20, 1, true), bandMat);
-            topBand.material.side = THREE.DoubleSide;
             topBand.position.y = 0.94;
             const topCap = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.015, 8, 22), bandMat);
             topCap.rotation.x = Math.PI / 2;
@@ -1287,6 +1328,13 @@
             scoreboardGroup.rotation.y = 0.26;
             interiorGroup.add(scoreboardGroup);
 
+            // Ensure all interior meshes render strictly AFTER the occluder depth mask (-10)
+            interiorGroup.traverse((child) => {
+                if (child.isMesh) {
+                    child.renderOrder = 1;
+                }
+            });
+
             worldAnchor.add(interiorGroup);
         }
 
@@ -1318,6 +1366,12 @@
             centerStamp.position.y = 0.0105;
 
             frisbeeMesh.add(topPlate, outerRim, centerStamp);
+            frisbeeMesh.traverse((child) => {
+                if (child.isMesh) {
+                    child.renderOrder = 5;
+                }
+            });
+            frisbeeMesh.position.copy(FRISBEE_READY_LOCAL);
             frisbeeMesh.visible = false;
             worldAnchor.add(frisbeeMesh);
         }
@@ -1364,7 +1418,9 @@
 
         function initOrientationTracking() {
             const onOrientation = (e) => {
-                if (e.alpha !== null || e.beta !== null || e.gamma !== null) {
+                // Ignore dummy all-zero orientation events emitted by some desktop browsers
+                const mag = Math.abs(e.alpha || 0) + Math.abs(e.beta || 0) + Math.abs(e.gamma || 0);
+                if (e.alpha !== null && e.beta !== null && e.gamma !== null && mag > 0.001) {
                     hasDeviceOrientation = true;
                     window.removeEventListener('deviceorientation', onOrientation);
                 }
@@ -1664,6 +1720,9 @@
         function applyXROriginCameraLock(filteredU, filteredV, filteredScale) {
             const { ndcX, ndcY } = videoUVToScreenNDC(filteredU, filteredV);
 
+            // Ensure camera world matrix reflects this frame's gyroscope rotation before unprojecting
+            xrOrigin.updateMatrixWorld(true);
+
             // Compute exact unit ray from camera orientation through tracked NDC screen coordinates
             tmpVecA.set(ndcX, ndcY, 0.5).unproject(camera);
             camera.getWorldPosition(tmpVecB);
@@ -1675,7 +1734,7 @@
             // Place cameraOffset so that: cameraWorldPos + rayDir * desiredDepth === worldAnchor.position
             tmpVecC.copy(worldAnchor.position).addScaledVector(tmpVecA, -desiredDepth);
             cameraOffset.position.copy(tmpVecC);
-            camera.updateMatrixWorld(true);
+            xrOrigin.updateMatrixWorld(true);
         }
 
         function updateXROriginTracking(nowSec) {
@@ -1740,13 +1799,27 @@
 
             // Place worldAnchor directly along the current camera gaze at ANCHOR_DEPTH
             cameraOffset.position.set(0, 0, 0);
-            camera.updateMatrixWorld(true);
+            xrOrigin.updateMatrixWorld(true);
 
             camera.getWorldPosition(tmpVecA);
             camera.getWorldDirection(tmpVecB);
             worldAnchor.position.copy(tmpVecA).addScaledVector(tmpVecB, ANCHOR_DEPTH);
-            worldAnchor.lookAt(tmpVecA);
+
+            // Guard against lookAt gimbal lock if the device is pointed nearly straight up/down
+            if (Math.abs(tmpVecB.y) > 0.96) {
+                camera.getWorldQuaternion(tmpQuat);
+                worldAnchor.quaternion.copy(tmpQuat);
+            } else {
+                worldAnchor.up.set(0, 1, 0);
+                worldAnchor.lookAt(tmpVecA);
+            }
             worldAnchor.visible = true;
+
+            // Show the glossy 3D frisbee ready in front of the portal
+            if (frisbeeMesh) {
+                frisbeeMesh.position.copy(FRISBEE_READY_LOCAL);
+                frisbeeMesh.visible = true;
+            }
 
             lastTrackedU = 0.5;
             lastTrackedV = 0.5;
@@ -1870,6 +1943,7 @@
 
             if (powerFill) powerFill.style.height = '0%';
             updateHoldRingProgress(0, false);
+            if (frisbeeMesh) frisbeeMesh.visible = false;
 
             if (browsingBadge) browsingBadge.style.display = 'none';
             if (gameTimeBadge) gameTimeBadge.style.display = 'none';
@@ -1889,7 +1963,10 @@
             score = 0;
             update3DScoreboard(score);
             frisbeeActive = false;
-            if (frisbeeMesh) frisbeeMesh.visible = false;
+            if (frisbeeMesh) {
+                frisbeeMesh.position.copy(FRISBEE_READY_LOCAL);
+                frisbeeMesh.visible = true;
+            }
             currentPower = 0;
             const powerFill = document.getElementById('power-fill');
             if (powerFill) powerFill.style.height = '0%';
@@ -1957,20 +2034,24 @@
             frisbeeProgress = 0;
             frisbeeDuration = frisbeeWillScore ? 0.88 : 0.96;
 
-            // Start right inside the portal mouth
-            frisbeeStartLocal.set(0, -0.45, 0.25);
+            // Launch seamlessly from the ready/pulled-back frisbee position through the portal opening
+            if (frisbeeMesh) {
+                frisbeeStartLocal.copy(frisbeeMesh.position);
+            } else {
+                frisbeeStartLocal.copy(FRISBEE_READY_LOCAL);
+            }
 
             if (frisbeeWillScore) {
-                // Smooth hyzer arc straight into the disc golf basket chains
-                frisbeeControlLocal.set(-0.22, 0.36, -1.25);
+                // Smooth hyzer arc straight through the open hole into the disc golf basket chains
+                frisbeeControlLocal.set(-0.20, 0.34, -1.05);
                 frisbeeEndLocal.copy(basketTargetLocal);
             } else {
                 // Miss short or overshoot based on how far off the purple line was from the green tick
                 const missRatio = Math.max(-1, Math.min(1, diff / 45));
-                const sideDrift = (diff >= 0 ? 0.48 : -0.42) + (Math.random() - 0.5) * 0.18;
-                const endZ = basketTargetLocal.z - missRatio * 1.35;
-                const endY = missRatio < 0 ? -0.74 : -0.58;
-                frisbeeControlLocal.set(sideDrift * 0.55, 0.28 + missRatio * 0.22, (0.25 + endZ) * 0.5);
+                const sideDrift = (diff >= 0 ? 0.44 : -0.40) + (Math.random() - 0.5) * 0.16;
+                const endZ = basketTargetLocal.z - missRatio * 1.25;
+                const endY = missRatio < 0 ? -0.74 : -0.56;
+                frisbeeControlLocal.set(sideDrift * 0.42, 0.26 + missRatio * 0.18, (frisbeeStartLocal.z + endZ) * 0.5);
                 frisbeeEndLocal.set(sideDrift, endY, endZ);
             }
 
@@ -1981,8 +2062,26 @@
             }
         }
 
-        function updateFrisbeeFlight(dt) {
-            if (!frisbeeActive || !frisbeeMesh) return;
+        function updateFrisbeeFlight(dt, nowSec) {
+            if (!frisbeeMesh) return;
+
+            // Show the ready/charging frisbee hovering smoothly in front of the portal between throws
+            if (!frisbeeActive) {
+                if (isEnvironmentSpawned && !isGameOver) {
+                    frisbeeMesh.visible = true;
+                    const pull = isCharging ? (currentPower / 100) * 0.24 : 0;
+                    const bob = isCharging ? 0 : Math.sin(nowSec * 2.6) * 0.018;
+                    frisbeeMesh.position.set(
+                        FRISBEE_READY_LOCAL.x,
+                        FRISBEE_READY_LOCAL.y + bob - pull * 0.10,
+                        FRISBEE_READY_LOCAL.z + pull
+                    );
+                    frisbeeMesh.rotation.set(0.18 + pull * 0.42, nowSec * (isCharging ? 5.0 : 0.75), -0.14);
+                } else {
+                    frisbeeMesh.visible = false;
+                }
+                return;
+            }
 
             frisbeeProgress += dt / frisbeeDuration;
             const t = Math.min(1, frisbeeProgress);
@@ -1999,7 +2098,6 @@
 
             if (frisbeeProgress >= 1) {
                 frisbeeActive = false;
-                frisbeeMesh.visible = false;
 
                 if (frisbeeWillScore && !isGameOver) {
                     score += 1;
@@ -2008,9 +2106,12 @@
                     triggerScorePopup();
                 }
 
-                // Shift green target tick to a fresh position for the next throw
+                // Shift green target tick to a fresh position and reset frisbee to ready pose
                 if (!isGameOver) {
+                    frisbeeMesh.position.copy(FRISBEE_READY_LOCAL);
                     moveGreenTargetTick();
+                } else {
+                    frisbeeMesh.visible = false;
                 }
             }
         }
@@ -2174,6 +2275,9 @@
                 camera.rotation.y = manualYaw;
                 camera.rotation.x = manualPitch;
             }
+            if (xrOrigin) {
+                xrOrigin.updateMatrixWorld(true);
+            }
 
             // 2. Reticle Scanning Phase
             if (isScanning && !isEnvironmentSpawned && cameraReady) {
@@ -2226,8 +2330,8 @@
                 }
             }
 
-            // 6. Frisbee Flight, Chain Rattle & Ambient Park Cloud Drift
-            updateFrisbeeFlight(dt);
+            // 6. Frisbee Ready Pose / Flight, Chain Rattle & Ambient Park Cloud Drift
+            updateFrisbeeFlight(dt, nowSec);
 
             if (chainRattleTimer > 0 && basketChainsGroup) {
                 chainRattleTimer = Math.max(0, chainRattleTimer - dt);
