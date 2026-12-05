@@ -949,35 +949,33 @@
             renderer.setSize(window.innerWidth, window.innerHeight);
             renderer.sortObjects = true;
             renderer.outputEncoding = THREE.sRGBEncoding;
+            renderer.toneMapping = THREE.ACESFilmicToneMapping;
+            renderer.toneMappingExposure = 1.06;
+            renderer.shadowMap.enabled = true;
+            renderer.shadowMap.type = THREE.PCFSoftShadowMap;
             renderer.setClearColor(0x000000, 0);
 
             container.innerHTML = '';
             container.appendChild(renderer.domElement);
 
-            // Bright natural daytime park lighting
-            const hemiLight = new THREE.HemisphereLight(0xd9f2ff, 0x4b7a38, 0.95);
+            // Overhead daytime lighting tuned to replicate the Blender render's sunlit foliage tops & crisp tree shadows
+            const hemiLight = new THREE.HemisphereLight(0xfff4ea, 0x263a19, 0.72);
             hemiLight.position.set(0, 12, 0);
             scene.add(hemiLight);
 
-            const sunLight = new THREE.DirectionalLight(0xfff8e7, 1.15);
-            sunLight.position.set(5, 9, 6);
-            scene.add(sunLight);
-
-            const fillLight = new THREE.DirectionalLight(0xc2e9fb, 0.4);
-            fillLight.position.set(-5, 3, 2);
+            const fillLight = new THREE.DirectionalLight(0xcbe8ff, 0.34);
+            fillLight.position.set(-4.5, 4.0, 4.5);
             scene.add(fillLight);
 
             buildHoleInTheWallEnvironment();
             buildFrisbee();
 
-            window.addEventListener('resize', handleResize);
-        }
-
-        function handleResize() {
-            if (!camera || !renderer) return;
-            camera.aspect = window.innerWidth / Math.max(window.innerHeight, 1);
-            camera.updateProjectionMatrix();
-            renderer.setSize(window.innerWidth, window.innerHeight);
+            window.addEventListener('resize', () => {
+                if (!camera || !renderer) return;
+                camera.aspect = window.innerWidth / Math.max(window.innerHeight, 1);
+                camera.updateProjectionMatrix();
+                renderer.setSize(window.innerWidth, window.innerHeight);
+            });
         }
 
         function createScoreboardTexture(val) {
@@ -990,23 +988,23 @@
                 scoreTexture.encoding = THREE.sRGBEncoding;
             }
 
-            // Deep plum-purple scoreboard face matching reference box
-            scoreCtx.fillStyle = '#6A1B58';
+            // Deep magenta-plum scoreboard face matching the Blender reference front-left block
+            scoreCtx.fillStyle = '#5E1148';
             scoreCtx.fillRect(0, 0, 512, 256);
 
-            // Subtle pink top lip accent
-            scoreCtx.fillStyle = '#F7BFE3';
-            scoreCtx.fillRect(0, 0, 512, 12);
+            // Crisp pale-pink top bevel accent
+            scoreCtx.fillStyle = '#FAD0EC';
+            scoreCtx.fillRect(0, 0, 512, 10);
 
-            scoreCtx.fillStyle = '#FFDDF3';
+            scoreCtx.fillStyle = '#FCD9F0';
             scoreCtx.font = 'bold 34px Nunito, Arial, sans-serif';
             scoreCtx.textAlign = 'center';
             scoreCtx.textBaseline = 'middle';
-            scoreCtx.fillText('SCORE', 256, 60);
+            scoreCtx.fillText('SCORE', 256, 58);
 
             scoreCtx.fillStyle = '#FFFFFF';
             scoreCtx.font = 'italic bold 132px Shrikhand, Georgia, serif';
-            scoreCtx.strokeStyle = '#330829';
+            scoreCtx.strokeStyle = '#2B0521';
             scoreCtx.lineWidth = 10;
             const text = String(val);
             scoreCtx.strokeText(text, 256, 166);
@@ -1023,50 +1021,58 @@
         // Ready hover pose for the player's frisbee in front of the portal opening
         const FRISBEE_READY_LOCAL = new THREE.Vector3(0, -0.56, 0.58);
 
-        // Procedural speckled lush grass texture matching reference renders
+        // High-detail dappled spring grass texture matching topview_2.jpg & 45-degree renders
         function createGrassTexture() {
             const c = document.createElement('canvas');
-            c.width = 256;
-            c.height = 256;
+            c.width = 512;
+            c.height = 512;
             const ctx = c.getContext('2d');
-            ctx.fillStyle = '#539932';
-            ctx.fillRect(0, 0, 256, 256);
+            ctx.fillStyle = '#53942E';
+            ctx.fillRect(0, 0, 512, 512);
 
-            // Deterministic pseudo-random dappled grass blades & sunlit tufts
             let seed = 4219;
             const rand = () => {
                 seed = (seed * 16807) % 2147483647;
                 return (seed - 1) / 2147483646;
             };
 
-            const palette = ['#2E6418', '#3F7E22', '#5AA334', '#7AC14B', '#A3DA70', '#CBEBA0'];
-            for (let i = 0; i < 3600; i++) {
+            // Soft mossy base blotches
+            for (let i = 0; i < 320; i++) {
+                ctx.fillStyle = rand() > 0.45 ? 'rgba(130, 198, 76, 0.35)' : 'rgba(34, 82, 18, 0.32)';
+                ctx.beginPath();
+                ctx.arc(rand() * 512, rand() * 512, 8 + rand() * 20, 0, Math.PI * 2);
+                ctx.fill();
+            }
+
+            // Crisp dense grass blade speckles with pale sunlit tips
+            const palette = ['#265713', '#35721C', '#4D9129', '#6FB53F', '#9AD464', '#C6E89A', '#E6F5CA'];
+            for (let i = 0; i < 11000; i++) {
                 ctx.fillStyle = palette[Math.floor(rand() * palette.length)];
-                const x = rand() * 256;
-                const y = rand() * 256;
-                const w = 1.5 + rand() * 3.5;
-                const h = 2 + rand() * 5.5;
+                const x = rand() * 512;
+                const y = rand() * 512;
+                const w = 1.2 + rand() * 2.8;
+                const h = 2.5 + rand() * 6.5;
                 ctx.fillRect(x, y, w, h);
             }
 
             const tex = new THREE.CanvasTexture(c);
             tex.wrapS = THREE.RepeatWrapping;
             tex.wrapT = THREE.RepeatWrapping;
-            tex.repeat.set(3, 4);
+            tex.repeat.set(3, 4.5);
             tex.encoding = THREE.sRGBEncoding;
             return tex;
         }
 
-        // Procedural pale concrete paver path texture matching topview.jpg
+        // Pale concrete paver path texture with subtle radial joints (matching topview_2.jpg)
         function createFootpathTexture() {
             const c = document.createElement('canvas');
             c.width = 128;
             c.height = 512;
             const ctx = c.getContext('2d');
-            ctx.fillStyle = '#EFEFE7';
+            ctx.fillStyle = '#F2F2E8';
             ctx.fillRect(0, 0, 128, 512);
 
-            ctx.strokeStyle = 'rgba(175, 175, 165, 0.42)';
+            ctx.strokeStyle = 'rgba(182, 180, 168, 0.45)';
             ctx.lineWidth = 2;
             for (let y = 0; y <= 512; y += 32) {
                 ctx.beginPath();
@@ -1086,123 +1092,49 @@
             return tex;
         }
 
-        // Helper: Smooth organic tapered branch cylinder between two 3D points
-        function createBranchSegment(pStart, pEnd, rStart, rEnd, mat) {
-            const dir = new THREE.Vector3().subVectors(pEnd, pStart);
-            const len = dir.length();
-            const geom = new THREE.CylinderGeometry(rEnd, rStart, len, 10, 1);
-            const mesh = new THREE.Mesh(geom, mat);
-            mesh.position.copy(pStart).add(pEnd).multiplyScalar(0.5);
-            mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
-            return mesh;
-        }
-
-        // Helper: Stylized dense foliage canopy cluster (blush-cream sunlit top + rich espresso-brown shadows)
-        function createStylizedCanopyCluster(center, radius, leafCount, seedOffset) {
-            const clusterGroup = new THREE.Group();
-            clusterGroup.position.copy(center);
-
-            // Inner dark shadow core gives depth between leaf petals like the reference renders
-            const coreMat = new THREE.MeshStandardMaterial({
-                color: 0x2e1812,
-                roughness: 0.95
-            });
-            const core = new THREE.Mesh(new THREE.IcosahedronGeometry(radius * 0.62, 1), coreMat);
-            clusterGroup.add(core);
-
-            // Diamond leaf petal geometry instanced across the cluster shell
-            const leafGeom = new THREE.ConeGeometry(radius * 0.19, radius * 0.36, 4);
-            leafGeom.scale(1.0, 1.0, 0.35);
-
-            const leafMat = new THREE.MeshStandardMaterial({
-                color: 0xffffff,
-                roughness: 0.78,
-                metalness: 0.04,
-                flatShading: true
-            });
-
-            const instancedLeaves = new THREE.InstancedMesh(leafGeom, leafMat, leafCount);
-            const dummy = new THREE.Object3D();
-            const color = new THREE.Color();
-
-            let seed = 1337 + seedOffset * 97;
-            const rand = () => {
-                seed = (seed * 16807) % 2147483647;
-                return (seed - 1) / 2147483646;
-            };
-
-            // Palette directly sampled from topview.jpg & frontview.jpg foliage
-            const topColors = [0xf2ddd3, 0xe4c2b6, 0xd8ada0, 0xc9998a];
-            const midColors = [0x9e7162, 0x7a4f42, 0x5c372c, 0xd9b3a6];
-            const lowColors = [0x3d2219, 0x2d1711, 0x4b2c22, 0x734a3d];
-
-            for (let i = 0; i < leafCount; i++) {
-                // Fibonacci-jittered spherical distribution for organic clumping
-                const u = rand();
-                const v = rand();
-                const theta = u * Math.PI * 2;
-                const phi = Math.acos(2 * v - 1);
-                const r = radius * (0.62 + rand() * 0.42);
-
-                const lx = r * Math.sin(phi) * Math.cos(theta);
-                const ly = r * Math.cos(phi) * 0.92;
-                const lz = r * Math.sin(phi) * Math.sin(theta);
-
-                dummy.position.set(lx, ly, lz);
-                dummy.rotation.set(rand() * Math.PI * 2, rand() * Math.PI * 2, rand() * Math.PI * 2);
-                const s = 0.72 + rand() * 0.65;
-                dummy.scale.set(s, s, s);
-                dummy.updateMatrix();
-                instancedLeaves.setMatrixAt(i, dummy.matrix);
-
-                // Sunlit pale blush-cream on upper/outer leaves, deep warm espresso underneath
-                const heightNorm = (ly / Math.max(radius, 0.01) + 1) * 0.5;
-                if (heightNorm > 0.62 || (heightNorm > 0.42 && rand() > 0.52)) {
-                    color.setHex(topColors[Math.floor(rand() * topColors.length)]);
-                } else if (heightNorm > 0.34) {
-                    color.setHex(midColors[Math.floor(rand() * midColors.length)]);
-                } else {
-                    color.setHex(lowColors[Math.floor(rand() * lowColors.length)]);
-                }
-                instancedLeaves.setColorAt(i, color);
-            }
-
-            instancedLeaves.instanceMatrix.needsUpdate = true;
-            if (instancedLeaves.instanceColor) {
-                instancedLeaves.instanceColor.needsUpdate = true;
-            }
-            clusterGroup.add(instancedLeaves);
-            return clusterGroup;
-        }
-
-        // Helper: Smooth continuous ribbon footpath along a 3D CatmullRomCurve
-        function createCurvedFootpath(points, halfWidth, mat) {
-            const curve = new THREE.CatmullRomCurve3(points);
-            const steps = 42;
+        // Smooth Blender-style tapered & flared organic branch/trunk geometry along a 3D CatmullRomCurve
+        function createOrganicLimbMesh(controlPoints, rStart, rEnd, tubularSegs, radialSegs, rootFlare, mat) {
+            const curve = new THREE.CatmullRomCurve3(controlPoints);
+            const frames = curve.computeFrenetFrames(tubularSegs, false);
             const positions = [];
             const uvs = [];
             const indices = [];
-            const up = new THREE.Vector3(0, 1, 0);
 
-            for (let i = 0; i <= steps; i++) {
-                const t = i / steps;
-                const pt = curve.getPoint(t);
-                const tan = curve.getTangent(t).normalize();
-                const side = new THREE.Vector3().crossVectors(tan, up).normalize();
+            for (let i = 0; i <= tubularSegs; i++) {
+                const t = i / tubularSegs;
+                const pt = curve.getPointAt(t);
+                const N = frames.normals[i];
+                const B = frames.binormals[i];
 
-                const leftPt = pt.clone().addScaledVector(side, -halfWidth);
-                const rightPt = pt.clone().addScaledVector(side, halfWidth);
+                // Smooth linear taper + organic flared base near root (t < 0.22)
+                let radius = rStart + (rEnd - rStart) * Math.pow(t, 0.85);
+                if (rootFlare > 0 && t < 0.24) {
+                    const f = 1.0 - t / 0.24;
+                    radius += rootFlare * f * f;
+                }
 
-                positions.push(leftPt.x, leftPt.y, leftPt.z);
-                positions.push(rightPt.x, rightPt.y, rightPt.z);
+                for (let j = 0; j <= radialSegs; j++) {
+                    const theta = (j / radialSegs) * Math.PI * 2;
+                    const cosT = Math.cos(theta);
+                    const sinT = Math.sin(theta);
 
-                uvs.push(0, t * 4.5);
-                uvs.push(1, t * 4.5);
+                    const vx = pt.x + radius * (cosT * N.x + sinT * B.x);
+                    const vy = pt.y + radius * (cosT * N.y + sinT * B.y);
+                    const vz = pt.z + radius * (cosT * N.z + sinT * B.z);
+                    positions.push(vx, vy, vz);
+                    uvs.push(j / radialSegs, t);
+                }
+            }
 
-                if (i < steps) {
-                    const base = i * 2;
-                    indices.push(base, base + 1, base + 2);
-                    indices.push(base + 1, base + 3, base + 2);
+            const stride = radialSegs + 1;
+            for (let i = 0; i < tubularSegs; i++) {
+                for (let j = 0; j < radialSegs; j++) {
+                    const a = i * stride + j;
+                    const b = (i + 1) * stride + j;
+                    const c = (i + 1) * stride + (j + 1);
+                    const d = i * stride + (j + 1);
+                    indices.push(a, b, d);
+                    indices.push(b, c, d);
                 }
             }
 
@@ -1211,19 +1143,291 @@
             geom.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
             geom.setIndex(indices);
             geom.computeVertexNormals();
-            return new THREE.Mesh(geom, mat);
+
+            const mesh = new THREE.Mesh(geom, mat);
+            mesh.castShadow = true;
+            mesh.receiveShadow = true;
+            return mesh;
         }
 
-        // Build recessed 3D park environment faithfully matching all 8 reference views + open-front AR occluder box
+        // Folded pointed botanical leaf blade geometry (catches overhead sunlight & darkens undersides like Blender)
+        function createBotanicalLeafGeometry() {
+            const geom = new THREE.BufferGeometry();
+            // 6 vertices forming a subtly folded diamond-oval botanical leaf with center midrib
+            const verts = new Float32Array([
+                0.0,   0.0,   0.0,    // 0: stem base
+                -0.36, 0.44,  0.07,   // 1: left mid
+                0.0,   0.48, -0.05,   // 2: center rib crease
+                0.36,  0.44,  0.07,   // 3: right mid
+                0.0,   1.0,   0.02    // 4: pointed leaf tip
+            ]);
+            const idx = [
+                0, 1, 2,
+                0, 2, 3,
+                1, 4, 2,
+                2, 4, 3
+            ];
+            geom.setAttribute('position', new THREE.BufferAttribute(verts, 3));
+            geom.setIndex(idx);
+            geom.computeVertexNormals();
+            return geom;
+        }
+
+        // Build all foliage clusters into a single high-density shadow-casting InstancedMesh (1 GPU draw call)
+        function buildBatchedFoliageCanopies(clusterSpecs, parentGroup) {
+            const totalLeaves = clusterSpecs.reduce((acc, s) => acc + s.count, 0);
+            const leafGeom = createBotanicalLeafGeometry();
+            const leafMat = new THREE.MeshStandardMaterial({
+                color: 0xffffff,
+                roughness: 0.72,
+                metalness: 0.04,
+                side: THREE.DoubleSide
+            });
+
+            const instancedLeaves = new THREE.InstancedMesh(leafGeom, leafMat, totalLeaves);
+            instancedLeaves.castShadow = true;
+            instancedLeaves.receiveShadow = true;
+
+            const coreMat = new THREE.MeshStandardMaterial({
+                color: 0x220e09,
+                roughness: 0.96
+            });
+
+            const dummy = new THREE.Object3D();
+            const color = new THREE.Color();
+
+            // Colors sampled directly from topview_2.jpg (blush-cream tops) & frontview_2.jpg (espresso undersides)
+            const topSunPalette = [0xf6e3da, 0xebd0c4, 0xdfb9aa, 0xd4a494];
+            const midTonePalette = [0xb68575, 0x8f5e4f, 0x6c4034, 0xd1a495];
+            const deepShadePalette = [0x3d1e15, 0x2c140e, 0x4d281d, 0x220e0a];
+
+            let cursor = 0;
+            clusterSpecs.forEach((spec, cIdx) => {
+                const { pos, rx, ry, rz, count, leafScale } = spec;
+
+                // Small deep-espresso inner shadow core so clusters never look hollow
+                const core = new THREE.Mesh(new THREE.IcosahedronGeometry(Math.min(rx, ry, rz) * 0.48, 1), coreMat);
+                core.position.copy(pos);
+                core.scale.set(
+                    rx / Math.min(rx, ry, rz),
+                    ry / Math.min(rx, ry, rz),
+                    rz / Math.min(rx, ry, rz)
+                );
+                core.castShadow = true;
+                parentGroup.add(core);
+
+                let seed = 2027 + cIdx * 131;
+                const rand = () => {
+                    seed = (seed * 16807) % 2147483647;
+                    return (seed - 1) / 2147483646;
+                };
+
+                for (let i = 0; i < count; i++) {
+                    const u = rand();
+                    const v = rand();
+                    const theta = u * Math.PI * 2;
+                    const phi = Math.acos(2 * v - 1);
+                    // Pack leaves densely on outer shell with organic volumetric depth
+                    const shell = 0.56 + Math.pow(rand(), 0.55) * 0.50;
+
+                    const nx = Math.sin(phi) * Math.cos(theta);
+                    const ny = Math.cos(phi);
+                    const nz = Math.sin(phi) * Math.sin(theta);
+
+                    const lx = pos.x + nx * rx * shell;
+                    const ly = pos.y + ny * ry * shell;
+                    const lz = pos.z + nz * rz * shell;
+
+                    dummy.position.set(lx, ly, lz);
+                    // Orient leaves slightly outward with natural botanical tumble
+                    dummy.rotation.set(
+                        (rand() - 0.5) * Math.PI * 1.4,
+                        theta + (rand() - 0.5) * 1.2,
+                        (rand() - 0.5) * Math.PI * 1.4
+                    );
+                    const s = leafScale * (0.72 + rand() * 0.68);
+                    dummy.scale.set(s, s * (0.9 + rand() * 0.35), s);
+                    dummy.updateMatrix();
+                    instancedLeaves.setMatrixAt(cursor, dummy.matrix);
+
+                    // Top-down sunlight & radial ambient occlusion matching topview_2.jpg + frontview_2.jpg
+                    const upFactor = (ny + 1) * 0.5;
+                    const outerFactor = (shell - 0.56) / 0.50;
+                    const litScore = upFactor * 0.68 + outerFactor * 0.32 + (rand() - 0.5) * 0.14;
+
+                    if (litScore > 0.63) {
+                        color.setHex(topSunPalette[Math.floor(rand() * topSunPalette.length)]);
+                    } else if (litScore > 0.38) {
+                        color.setHex(midTonePalette[Math.floor(rand() * midTonePalette.length)]);
+                    } else {
+                        color.setHex(deepShadePalette[Math.floor(rand() * deepShadePalette.length)]);
+                    }
+                    instancedLeaves.setColorAt(cursor, color);
+                    cursor++;
+                }
+            });
+
+            instancedLeaves.instanceMatrix.needsUpdate = true;
+            if (instancedLeaves.instanceColor) {
+                instancedLeaves.instanceColor.needsUpdate = true;
+            }
+            parentGroup.add(instancedLeaves);
+        }
+
+        // Crossed 3D grass tuft mesh instanced across the slab (skipping the concrete footpath)
+        function build3DGrassTufts(grassW, grassD, grassCenterZ, floorY, pathCurve, pathHalfW, parentGroup) {
+            // Two crossed tapered grass blades per tuft instance
+            const tuftGeom = new THREE.BufferGeometry();
+            const verts = new Float32Array([
+                // Blade A
+                -0.014, 0, 0,   0.014, 0, 0,   0.002, 0.068, 0.006,
+                // Blade B (crossed 65 deg)
+                -0.007, 0, -0.012,   0.007, 0, 0.012,  -0.004, 0.062, -0.005,
+                // Blade C (short side sprout)
+                -0.010, 0, 0.006,   0.010, 0, -0.006,   0.012, 0.048, 0.008
+            ]);
+            tuftGeom.setAttribute('position', new THREE.BufferAttribute(verts, 3));
+            tuftGeom.computeVertexNormals();
+
+            const tuftMat = new THREE.MeshStandardMaterial({
+                color: 0xffffff,
+                roughness: 0.9,
+                side: THREE.DoubleSide
+            });
+
+            // Pre-sample footpath points for quick exclusion test
+            const pathSamples = pathCurve.getPoints(48);
+            const pathClearSq = (pathHalfW + 0.03) * (pathHalfW + 0.03);
+
+            const validSpots = [];
+            let seed = 8821;
+            const rand = () => {
+                seed = (seed * 16807) % 2147483647;
+                return (seed - 1) / 2147483646;
+            };
+
+            const minX = -grassW * 0.49;
+            const maxX = grassW * 0.49;
+            const minZ = grassCenterZ - grassD * 0.49;
+            const maxZ = grassCenterZ + grassD * 0.49;
+
+            for (let i = 0; i < 1950; i++) {
+                const gx = minX + rand() * (maxX - minX);
+                const gz = minZ + rand() * (maxZ - minZ);
+
+                // Keep tufts off the smooth concrete footpath
+                let onPath = false;
+                for (let p = 0; p < pathSamples.length; p++) {
+                    const dx = gx - pathSamples[p].x;
+                    const dz = gz - pathSamples[p].z;
+                    if (dx * dx + dz * dz < pathClearSq) {
+                        onPath = true;
+                        break;
+                    }
+                }
+                if (onPath) continue;
+                validSpots.push({ x: gx, z: gz });
+            }
+
+            const tufts = new THREE.InstancedMesh(tuftGeom, tuftMat, validSpots.length);
+            tufts.receiveShadow = true;
+
+            const dummy = new THREE.Object3D();
+            const color = new THREE.Color();
+            const grassPalette = [0x3d7e20, 0x529b2e, 0x6eb841, 0x91d15c, 0xbbe58c, 0xdaf2b3];
+
+            for (let i = 0; i < validSpots.length; i++) {
+                const sp = validSpots[i];
+                dummy.position.set(sp.x, floorY - 0.002, sp.z);
+                dummy.rotation.set((rand() - 0.5) * 0.25, rand() * Math.PI * 2, (rand() - 0.5) * 0.25);
+                const sc = 0.7 + rand() * 0.85;
+                dummy.scale.set(sc, 0.75 + rand() * 0.75, sc);
+                dummy.updateMatrix();
+                tufts.setMatrixAt(i, dummy.matrix);
+
+                color.setHex(grassPalette[Math.floor(rand() * grassPalette.length)]);
+                tufts.setColorAt(i, color);
+            }
+
+            tufts.instanceMatrix.needsUpdate = true;
+            if (tufts.instanceColor) tufts.instanceColor.needsUpdate = true;
+            parentGroup.add(tufts);
+        }
+
+        // Smooth thick 3D concrete curved footpath slab along a CatmullRomCurve (matching topview_2.jpg & side views)
+        function createCurvedFootpath(curve, halfWidth, thickness, topMat, sideMat) {
+            const group = new THREE.Group();
+            const steps = 48;
+            const up = new THREE.Vector3(0, 1, 0);
+
+            const topPos = [];
+            const topUvs = [];
+            const topIdx = [];
+            const sidePos = [];
+            const sideIdx = [];
+
+            for (let i = 0; i <= steps; i++) {
+                const t = i / steps;
+                const pt = curve.getPoint(t);
+                const tan = curve.getTangent(t).normalize();
+                const side = new THREE.Vector3().crossVectors(tan, up).normalize();
+
+                const lTop = pt.clone().addScaledVector(side, -halfWidth);
+                const rTop = pt.clone().addScaledVector(side, halfWidth);
+
+                topPos.push(lTop.x, lTop.y + thickness, lTop.z);
+                topPos.push(rTop.x, rTop.y + thickness, rTop.z);
+                topUvs.push(0, t * 5.2);
+                topUvs.push(1, t * 5.2);
+
+                // Side rim edges (left & right curb strip)
+                sidePos.push(lTop.x, lTop.y + thickness, lTop.z);
+                sidePos.push(lTop.x, lTop.y, lTop.z);
+                sidePos.push(rTop.x, lTop.y + thickness, rTop.z);
+                sidePos.push(rTop.x, lTop.y, rTop.z);
+
+                if (i < steps) {
+                    const b = i * 2;
+                    topIdx.push(b, b + 1, b + 2, b + 1, b + 3, b + 2);
+
+                    const sb = i * 4;
+                    // Left edge quad
+                    sideIdx.push(sb, sb + 1, sb + 4, sb + 1, sb + 5, sb + 4);
+                    // Right edge quad
+                    sideIdx.push(sb + 2, sb + 6, sb + 3, sb + 3, sb + 6, sb + 7);
+                }
+            }
+
+            const topGeom = new THREE.BufferGeometry();
+            topGeom.setAttribute('position', new THREE.Float32BufferAttribute(topPos, 3));
+            topGeom.setAttribute('uv', new THREE.Float32BufferAttribute(topUvs, 2));
+            topGeom.setIndex(topIdx);
+            topGeom.computeVertexNormals();
+            const topMesh = new THREE.Mesh(topGeom, topMat);
+            topMesh.receiveShadow = true;
+            group.add(topMesh);
+
+            const sideGeom = new THREE.BufferGeometry();
+            sideGeom.setAttribute('position', new THREE.Float32BufferAttribute(sidePos, 3));
+            sideGeom.setIndex(sideIdx);
+            sideGeom.computeVertexNormals();
+            const sideMesh = new THREE.Mesh(sideGeom, sideMat);
+            sideMesh.receiveShadow = true;
+            group.add(sideMesh);
+
+            return group;
+        }
+
+        // Build recessed 3D park environment faithfully matching all 8 Blender reference renders + open-front AR occluder box
         function buildHoleInTheWallEnvironment() {
             const portalW = 1.56;
             const portalH = 1.92;
             const rimThickness = 0.055;
             const rimDepth = 0.14;
             const boxW = 3.8;
-            const boxH = 4.2;
+            const boxH = 4.4;
             const boxDepth = 5.4;
-            const boxCenterY = 0.42;
+            const boxCenterY = 0.52;
             const floorY = -0.82;
             const shellOffset = 0.06; // Outward offset from interior box to prevent Z-fighting
 
@@ -1338,10 +1542,30 @@
             rimRight.renderOrder = 2;
             worldAnchor.add(rimRight);
 
-            // --- C. INTERIOR SKYBOX & REFERENCE PARK DIORAMA ---
+            // --- C. INTERIOR SKYBOX, LOCAL SHADOW SUN & BLENDER-MATCHED PARK DIORAMA ---
             const interiorGroup = new THREE.Group();
 
-            // Daytime sky gradient backdrop
+            // Local overhead shadow-casting sun anchored to worldAnchor so shadows always match the Blender diorama
+            const dioramaSun = new THREE.DirectionalLight(0xfff6e5, 1.48);
+            dioramaSun.position.set(0.65, 4.4, -0.55);
+            dioramaSun.castShadow = true;
+            dioramaSun.shadow.mapSize.width = 1024;
+            dioramaSun.shadow.mapSize.height = 1024;
+            dioramaSun.shadow.camera.near = 0.6;
+            dioramaSun.shadow.camera.far = 7.5;
+            dioramaSun.shadow.camera.left = -1.75;
+            dioramaSun.shadow.camera.right = 1.75;
+            dioramaSun.shadow.camera.top = 2.4;
+            dioramaSun.shadow.camera.bottom = -1.8;
+            dioramaSun.shadow.bias = -0.0015;
+
+            const sunTarget = new THREE.Object3D();
+            sunTarget.position.set(0, floorY, -1.95);
+            interiorGroup.add(sunTarget);
+            dioramaSun.target = sunTarget;
+            interiorGroup.add(dioramaSun);
+
+            // Soft daytime sky backdrop inside the portal box
             const skyCanvas = document.createElement('canvas');
             skyCanvas.width = 64;
             skyCanvas.height = 256;
@@ -1368,9 +1592,9 @@
             cloudsGroup = new THREE.Group();
             const cloudMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
             const cloudConfigs = [
-                [-0.95, 1.82, -4.1, 0.95],
-                [0.82, 1.92, -4.5, 1.05],
-                [0.05, 1.72, -4.8, 0.8]
+                [-0.95, 1.98, -4.1, 0.95],
+                [0.82, 2.08, -4.5, 1.05],
+                [0.05, 1.86, -4.8, 0.8]
             ];
             cloudConfigs.forEach(([cx, cy, cz, s]) => {
                 const c = new THREE.Group();
@@ -1385,258 +1609,363 @@
             });
             interiorGroup.add(cloudsGroup);
 
-            // 1. Rectangular Lush Textured Grass Slab (matching topview.jpg & side views)
+            // 1. Rectangular Lush Textured Grass Slab + 3D Shaggy Grass Tufts + Pale Back Trim (matching topview_2.jpg & backview_2.jpg)
             const grassTex = createGrassTexture();
-            const grassW = 2.08;
-            const grassD = 2.95;
-            const grassCenterZ = -1.96;
+            const grassW = 1.92;
+            const grassD = 2.86;
+            const grassCenterZ = -1.98;
 
-            const grassTopMat = new THREE.MeshStandardMaterial({ map: grassTex, roughness: 0.92 });
-            const grassEdgeMat = new THREE.MeshStandardMaterial({ color: 0x457d29, roughness: 0.95 });
+            const grassTopMat = new THREE.MeshStandardMaterial({ map: grassTex, roughness: 0.94 });
+            const grassEdgeMat = new THREE.MeshStandardMaterial({ color: 0x3b6e22, roughness: 0.95 });
+            const grassBackTrimMat = new THREE.MeshStandardMaterial({ color: 0xdfe8d2, roughness: 0.88 });
             const grassSlab = new THREE.Mesh(
-                new THREE.BoxGeometry(grassW, 0.06, grassD),
-                [grassEdgeMat, grassEdgeMat, grassTopMat, grassEdgeMat, grassEdgeMat, grassEdgeMat]
+                new THREE.BoxGeometry(grassW, 0.055, grassD),
+                [grassEdgeMat, grassEdgeMat, grassTopMat, grassEdgeMat, grassEdgeMat, grassBackTrimMat]
             );
-            grassSlab.position.set(0, floorY - 0.03, grassCenterZ);
+            grassSlab.position.set(0, floorY - 0.0275, grassCenterZ);
+            grassSlab.receiveShadow = true;
             interiorGroup.add(grassSlab);
 
-            // Soft dappled ground shadows beneath trees, basket, and lamp post
-            const shadowMat = new THREE.MeshBasicMaterial({
-                color: 0x10280a,
-                transparent: true,
-                opacity: 0.34,
-                depthWrite: false
-            });
-            const shadowSpots = [
-                [-0.36, -2.55, 0.62],
-                [0.10, -2.52, 0.56],
-                [0.54, -2.42, 0.30],
-                [-0.18, -2.02, 0.22],
-                [0.26, -1.48, 0.18]
-            ];
-            shadowSpots.forEach(([sx, sz, sr]) => {
-                const sDisc = new THREE.Mesh(new THREE.CircleGeometry(sr, 20), shadowMat);
-                sDisc.rotation.x = -Math.PI / 2;
-                sDisc.position.set(sx, floorY + 0.004, sz);
-                interiorGroup.add(sDisc);
-            });
+            // Crisp pale-white back border strip visible along the rear edge in backview_2.jpg & topview_2.jpg
+            const backBorderStrip = new THREE.Mesh(
+                new THREE.BoxGeometry(grassW + 0.01, 0.062, 0.045),
+                grassBackTrimMat
+            );
+            backBorderStrip.position.set(0, floorY - 0.025, grassCenterZ - grassD * 0.5 + 0.02);
+            backBorderStrip.receiveShadow = true;
+            interiorGroup.add(backBorderStrip);
 
-            // 2. Smooth Curved Off-White Footpath (exact sweeping U-arc from topview.jpg)
+            // 2. Smooth Thick Curved Off-White Concrete Footpath (exact U-sweep from topview_2.jpg)
             const pathTex = createFootpathTexture();
-            const pathMat = new THREE.MeshStandardMaterial({
+            const pathTopMat = new THREE.MeshStandardMaterial({
                 map: pathTex,
-                color: 0xf7f6ee,
-                roughness: 0.88,
-                side: THREE.DoubleSide
+                color: 0xf7f6ec,
+                roughness: 0.86
             });
+            const pathSideMat = new THREE.MeshStandardMaterial({
+                color: 0x95b8b6,
+                roughness: 0.82
+            });
+            const pathHalfW = 0.175;
             const pathPoints = [
-                new THREE.Vector3(-1.02, floorY + 0.014, -1.88),
-                new THREE.Vector3(-0.76, floorY + 0.014, -1.36),
-                new THREE.Vector3(-0.22, floorY + 0.014, -1.16),
-                new THREE.Vector3(0.34,  floorY + 0.014, -1.32),
-                new THREE.Vector3(0.68,  floorY + 0.014, -1.72),
-                new THREE.Vector3(1.02,  floorY + 0.014, -2.05)
+                new THREE.Vector3(-grassW * 0.5 - 0.01, floorY, -1.96),
+                new THREE.Vector3(-0.76, floorY, -1.44),
+                new THREE.Vector3(-0.24, floorY, -1.16),
+                new THREE.Vector3(0.32,  floorY, -1.24),
+                new THREE.Vector3(0.68,  floorY, -1.64),
+                new THREE.Vector3(grassW * 0.5 + 0.01, floorY, -2.04)
             ];
-            const footpathMesh = createCurvedFootpath(pathPoints, 0.19, pathMat);
+            const pathCurve = new THREE.CatmullRomCurve3(pathPoints);
+            const footpathMesh = createCurvedFootpath(pathCurve, pathHalfW, 0.024, pathTopMat, pathSideMat);
             interiorGroup.add(footpathMesh);
 
-            // 3. Three Iconic Multi-Branched Olive-Trunk Trees with Blush-Cream/Espresso Leaf Clusters
+            // Populate 3D fuzzy grass tufts across the entire lawn (excluding the footpath)
+            build3DGrassTufts(grassW, grassD, grassCenterZ, floorY, pathCurve, pathHalfW, interiorGroup);
+
+            // 3. Three Sculpted Organic Olive-Trunk Trees Matching All 8 Reference Renders
             const oliveTrunkMat = new THREE.MeshStandardMaterial({
-                color: 0x435b23,
-                roughness: 0.82,
+                color: 0x456022,
+                roughness: 0.78,
                 metalness: 0.03
             });
+            const oliveTwigMat = new THREE.MeshStandardMaterial({
+                color: 0x527328,
+                roughness: 0.76,
+                metalness: 0.02
+            });
 
-            // --- TREE 1: Tallest Hero Tree (Back-Left, Double Upper Crown + Lower Forward Branch) ---
+            const canopySpecs = [];
+
+            // --- TREE 1: Tallest Hero Tree (Back-Left — Flared Base, Forward Sweeping Arm, Upper Y-Fork Crown) ---
+            const t1X = -0.38;
+            const t1Z = -2.56;
             const tree1 = new THREE.Group();
-            tree1.position.set(-0.36, floorY, -2.52);
+            tree1.position.set(t1X, floorY, t1Z);
 
-            const t1Base = new THREE.Vector3(0, 0, 0);
-            const t1Mid = new THREE.Vector3(-0.02, 0.92, 0.02);
-            const t1Fork = new THREE.Vector3(-0.04, 1.68, -0.02);
-            const t1CrownA = new THREE.Vector3(-0.08, 2.26, -0.05);
-            const t1CrownB = new THREE.Vector3(0.26, 2.12, 0.08);
-            const t1LowBranchEnd = new THREE.Vector3(0.38, 1.24, 0.42);
+            // Main tall curved trunk rising to the left-highest crown
+            tree1.add(createOrganicLimbMesh([
+                new THREE.Vector3(0.0,   0.0,  0.0),
+                new THREE.Vector3(-0.02, 0.70, 0.01),
+                new THREE.Vector3(-0.04, 1.48, -0.02),
+                new THREE.Vector3(-0.06, 2.02, -0.04),
+                new THREE.Vector3(-0.10, 2.48, -0.05)
+            ], 0.112, 0.042, 22, 12, 0.055, oliveTrunkMat));
 
-            tree1.add(
-                createBranchSegment(t1Base, t1Mid, 0.115, 0.085, oliveTrunkMat),
-                createBranchSegment(t1Mid, t1Fork, 0.085, 0.068, oliveTrunkMat),
-                createBranchSegment(t1Fork, t1CrownA, 0.064, 0.042, oliveTrunkMat),
-                createBranchSegment(t1Fork, t1CrownB, 0.058, 0.038, oliveTrunkMat),
-                createBranchSegment(t1Mid, t1LowBranchEnd, 0.062, 0.038, oliveTrunkMat)
-            );
-            tree1.add(
-                createStylizedCanopyCluster(new THREE.Vector3(-0.10, 2.34, -0.04), 0.36, 130, 1),
-                createStylizedCanopyCluster(new THREE.Vector3(0.28, 2.18, 0.10), 0.32, 115, 2),
-                createStylizedCanopyCluster(new THREE.Vector3(0.06, 2.04, 0.14), 0.24, 80, 3),
-                createStylizedCanopyCluster(new THREE.Vector3(0.42, 1.32, 0.46), 0.34, 120, 4)
-            );
+            // Dramatic upper Y-fork sweeping right then curving steeply up to the second high crown
+            tree1.add(createOrganicLimbMesh([
+                new THREE.Vector3(-0.04, 1.62, -0.02),
+                new THREE.Vector3(0.18,  1.86, 0.05),
+                new THREE.Vector3(0.28,  2.14, 0.09),
+                new THREE.Vector3(0.32,  2.36, 0.11)
+            ], 0.072, 0.038, 16, 10, 0.0, oliveTrunkMat));
+
+            // Prominent lower forward-sweeping arm (clearly visible in leftSideView_2.jpg & 45degreeLeft_2.jpg)
+            tree1.add(createOrganicLimbMesh([
+                new THREE.Vector3(-0.01, 0.78, 0.02),
+                new THREE.Vector3(0.06,  0.96, 0.34),
+                new THREE.Vector3(0.08,  1.16, 0.62),
+                new THREE.Vector3(0.05,  1.38, 0.70)
+            ], 0.076, 0.038, 16, 10, 0.0, oliveTrunkMat));
+
             interiorGroup.add(tree1);
 
-            // --- TREE 2: Medium Center-Right Tree (Multi-Branch Mid Canopy Behind Basket) ---
+            // Tree 1 canopy clusters (in interiorGroup coordinates)
+            canopySpecs.push(
+                // Top-left highest hero crown
+                { pos: new THREE.Vector3(t1X - 0.12, floorY + 2.54, t1Z - 0.04), rx: 0.36, ry: 0.34, rz: 0.35, count: 230, leafScale: 0.095 },
+                // Top-right Y-fork crown
+                { pos: new THREE.Vector3(t1X + 0.32, floorY + 2.38, t1Z + 0.12), rx: 0.33, ry: 0.31, rz: 0.33, count: 210, leafScale: 0.092 },
+                // Tucked central lower-crown lobe between the Y-fork
+                { pos: new THREE.Vector3(t1X + 0.08, floorY + 2.18, t1Z + 0.16), rx: 0.25, ry: 0.23, rz: 0.24, count: 145, leafScale: 0.085 },
+                // Lush lower front-left overhanging canopy above the footpath bend (prominent in topview_2.jpg)
+                { pos: new THREE.Vector3(t1X + 0.02, floorY + 1.44, t1Z + 0.72), rx: 0.37, ry: 0.35, rz: 0.36, count: 245, leafScale: 0.095 }
+            );
+
+            // --- TREE 2: Medium Center-Right Multi-Forked Tree (Behind Basket & Trash Bin) ---
+            const t2X = 0.06;
+            const t2Z = -2.42;
             const tree2 = new THREE.Group();
-            tree2.position.set(0.10, floorY, -2.44);
+            tree2.position.set(t2X, floorY, t2Z);
 
-            const t2Base = new THREE.Vector3(0, 0, 0);
-            const t2Mid = new THREE.Vector3(0.01, 0.72, 0);
-            const t2Fork = new THREE.Vector3(0.02, 1.22, -0.02);
-            const t2LeftEnd = new THREE.Vector3(-0.32, 1.26, 0.24);
-            const t2RightEnd = new THREE.Vector3(0.32, 1.18, -0.06);
-            const t2TopEnd = new THREE.Vector3(0.08, 1.56, -0.14);
-            const t2LowTwig = new THREE.Vector3(0.28, 0.88, 0.20);
+            // Sturdy flared central trunk
+            tree2.add(createOrganicLimbMesh([
+                new THREE.Vector3(0.0,  0.0,  0.0),
+                new THREE.Vector3(0.01, 0.56, 0.01),
+                new THREE.Vector3(0.02, 1.06, -0.01),
+                new THREE.Vector3(0.06, 1.48, -0.08)
+            ], 0.095, 0.044, 18, 12, 0.045, oliveTrunkMat));
 
-            tree2.add(
-                createBranchSegment(t2Base, t2Mid, 0.095, 0.072, oliveTrunkMat),
-                createBranchSegment(t2Mid, t2Fork, 0.072, 0.052, oliveTrunkMat),
-                createBranchSegment(t2Mid, t2LeftEnd, 0.050, 0.030, oliveTrunkMat),
-                createBranchSegment(t2Fork, t2RightEnd, 0.044, 0.028, oliveTrunkMat),
-                createBranchSegment(t2Fork, t2TopEnd, 0.048, 0.030, oliveTrunkMat),
-                createBranchSegment(t2Mid, t2LowTwig, 0.036, 0.022, oliveTrunkMat)
-            );
-            tree2.add(
-                createStylizedCanopyCluster(new THREE.Vector3(-0.34, 1.32, 0.28), 0.30, 105, 5),
-                createStylizedCanopyCluster(new THREE.Vector3(0.36, 1.24, -0.06), 0.30, 105, 6),
-                createStylizedCanopyCluster(new THREE.Vector3(0.08, 1.62, -0.14), 0.28, 95, 7),
-                createStylizedCanopyCluster(new THREE.Vector3(0.30, 0.94, 0.24), 0.16, 55, 8)
-            );
+            // Horizontal forward-reaching elbow branch curling upward (distinctive in leftSideView_2.jpg & rigthsideview_2.jpg)
+            tree2.add(createOrganicLimbMesh([
+                new THREE.Vector3(0.01, 0.68, 0.02),
+                new THREE.Vector3(-0.08, 0.70, 0.26),
+                new THREE.Vector3(-0.14, 0.76, 0.44),
+                new THREE.Vector3(-0.15, 0.94, 0.50)
+            ], 0.048, 0.024, 14, 9, 0.0, oliveTwigMat));
+
+            // Low-right sweeping upward branch (seen behind lamp post in frontview_2.jpg & backview_2.jpg)
+            tree2.add(createOrganicLimbMesh([
+                new THREE.Vector3(0.01, 0.54, 0.0),
+                new THREE.Vector3(0.24, 0.74, 0.14),
+                new THREE.Vector3(0.42, 0.98, 0.26),
+                new THREE.Vector3(0.44, 1.24, 0.28)
+            ], 0.056, 0.028, 14, 9, 0.0, oliveTrunkMat));
+
+            // Upper-left angled fork branch
+            tree2.add(createOrganicLimbMesh([
+                new THREE.Vector3(0.02,  1.02, 0.0),
+                new THREE.Vector3(-0.14, 1.22, 0.12),
+                new THREE.Vector3(-0.24, 1.42, 0.20)
+            ], 0.048, 0.026, 12, 9, 0.0, oliveTwigMat));
+
+            // Upper-right back crown fork
+            tree2.add(createOrganicLimbMesh([
+                new THREE.Vector3(0.03, 1.12, -0.02),
+                new THREE.Vector3(0.26, 1.28, -0.10),
+                new THREE.Vector3(0.42, 1.44, -0.14)
+            ], 0.052, 0.028, 12, 9, 0.0, oliveTrunkMat));
+
             interiorGroup.add(tree2);
 
-            // --- TREE 3: Slender Sapling Tree (Back-Right with Delicate Twig Puffs) ---
+            // Tree 2 canopy clusters
+            canopySpecs.push(
+                // Small mid-front puff on the curling forward elbow branch
+                { pos: new THREE.Vector3(t2X - 0.16, floorY + 0.98, t2Z + 0.52), rx: 0.18, ry: 0.17, rz: 0.18, count: 95, leafScale: 0.075 },
+                // Lush mid-right canopy over the lamp post side (prominent in topview_2.jpg & frontview_2.jpg)
+                { pos: new THREE.Vector3(t2X + 0.44, floorY + 1.32, t2Z + 0.28), rx: 0.34, ry: 0.32, rz: 0.34, count: 215, leafScale: 0.090 },
+                // Center-left mid canopy
+                { pos: new THREE.Vector3(t2X - 0.22, floorY + 1.46, t2Z + 0.22), rx: 0.27, ry: 0.25, rz: 0.27, count: 160, leafScale: 0.084 },
+                // Upper-center-back canopy
+                { pos: new THREE.Vector3(t2X + 0.08, floorY + 1.62, t2Z - 0.12), rx: 0.30, ry: 0.28, rz: 0.30, count: 185, leafScale: 0.088 },
+                // Upper-right-back broad canopy completing the right foliage silhouette in topview_2.jpg
+                { pos: new THREE.Vector3(t2X + 0.44, floorY + 1.48, t2Z - 0.16), rx: 0.32, ry: 0.29, rz: 0.31, count: 190, leafScale: 0.088 }
+            );
+
+            // --- TREE 3: Slender Delicate Sapling Tree (Back-Right with Tiny Signature Twig Puffs) ---
+            const t3X = 0.62;
+            const t3Z = -2.30;
             const tree3 = new THREE.Group();
-            tree3.position.set(0.56, floorY, -2.36);
+            tree3.position.set(t3X, floorY, t3Z);
 
-            const t3Base = new THREE.Vector3(0, 0, 0);
-            const t3Mid = new THREE.Vector3(0, 0.56, 0);
-            const t3Top = new THREE.Vector3(0.02, 1.06, -0.02);
-            const t3TwigL = new THREE.Vector3(-0.22, 0.82, 0.12);
-            const t3TwigR = new THREE.Vector3(0.18, 0.78, -0.08);
+            // Slender main sapling stem
+            tree3.add(createOrganicLimbMesh([
+                new THREE.Vector3(0.0,  0.0,  0.0),
+                new THREE.Vector3(0.0,  0.52, 0.0),
+                new THREE.Vector3(0.01, 0.94, -0.01),
+                new THREE.Vector3(0.02, 1.16, -0.02)
+            ], 0.032, 0.014, 14, 8, 0.012, oliveTwigMat));
 
-            tree3.add(
-                createBranchSegment(t3Base, t3Mid, 0.032, 0.024, oliveTrunkMat),
-                createBranchSegment(t3Mid, t3Top, 0.024, 0.016, oliveTrunkMat),
-                createBranchSegment(t3Mid, t3TwigL, 0.018, 0.011, oliveTrunkMat),
-                createBranchSegment(t3Mid, t3TwigR, 0.016, 0.010, oliveTrunkMat)
-            );
-            tree3.add(
-                createStylizedCanopyCluster(new THREE.Vector3(0.02, 1.12, -0.02), 0.17, 60, 9),
-                createStylizedCanopyCluster(new THREE.Vector3(-0.24, 0.85, 0.13), 0.10, 38, 10),
-                createStylizedCanopyCluster(new THREE.Vector3(0.20, 0.80, -0.08), 0.09, 34, 11)
-            );
+            // Right-outer delicate twig ending in tiny puff (far right in frontview_2.jpg, far left in backview_2.jpg)
+            tree3.add(createOrganicLimbMesh([
+                new THREE.Vector3(0.0,  0.50, 0.0),
+                new THREE.Vector3(0.14, 0.60, 0.03),
+                new THREE.Vector3(0.24, 0.72, 0.05)
+            ], 0.016, 0.008, 8, 6, 0.0, oliveTwigMat));
+
+            // Left-inward twig curving toward Tree 2
+            tree3.add(createOrganicLimbMesh([
+                new THREE.Vector3(0.0,   0.48, 0.0),
+                new THREE.Vector3(-0.14, 0.64, 0.08),
+                new THREE.Vector3(-0.24, 0.80, 0.14)
+            ], 0.016, 0.009, 8, 6, 0.0, oliveTwigMat));
+
             interiorGroup.add(tree3);
 
-            // 4. Tall Dark Reddish-Brown Square Park Lamp Post (matching all reference angles)
+            // Tree 3 tiny neat sapling puffs
+            canopySpecs.push(
+                { pos: new THREE.Vector3(t3X + 0.02, floorY + 1.22, t3Z - 0.02), rx: 0.15, ry: 0.14, rz: 0.15, count: 78, leafScale: 0.064 },
+                { pos: new THREE.Vector3(t3X + 0.26, floorY + 0.75, t3Z + 0.05), rx: 0.075, ry: 0.07, rz: 0.075, count: 36, leafScale: 0.052 },
+                { pos: new THREE.Vector3(t3X - 0.25, floorY + 0.84, t3Z + 0.15), rx: 0.11, ry: 0.10, rz: 0.11, count: 52, leafScale: 0.058 }
+            );
+
+            // Build all 12 foliage clusters across the 3 trees in one GPU-friendly instanced draw call
+            buildBatchedFoliageCanopies(canopySpecs, interiorGroup);
+
+            // 4. Tall Dark Reddish-Brown Square Park Lamp Post (rotated diagonally along footpath like topview_2.jpg)
             const lampGroup = new THREE.Group();
             const lampPostMat = new THREE.MeshStandardMaterial({
-                color: 0x3b110d,
-                roughness: 0.62,
-                metalness: 0.15
+                color: 0x3b0f0b,
+                roughness: 0.58,
+                metalness: 0.14
             });
-            const lampPost = new THREE.Mesh(new THREE.BoxGeometry(0.075, 1.32, 0.075), lampPostMat);
-            lampPost.position.y = 0.66;
-            const lampHead = new THREE.Mesh(new THREE.BoxGeometry(0.20, 0.10, 0.13), lampPostMat);
-            lampHead.position.set(-0.055, 1.27, 0);
-            const lampCap = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.04, 0.06), lampPostMat);
-            lampCap.position.set(-0.03, 1.34, 0);
+            const lampTopRustMat = new THREE.MeshStandardMaterial({
+                color: 0x8f402a,
+                roughness: 0.55,
+                metalness: 0.1
+            });
+            const lampHeadMats = [
+                lampPostMat, lampPostMat, lampTopRustMat, lampPostMat, lampPostMat, lampPostMat
+            ];
+
+            const lampPost = new THREE.Mesh(new THREE.BoxGeometry(0.072, 1.30, 0.072), lampPostMat);
+            lampPost.position.y = 0.65;
+            lampPost.castShadow = true;
+            lampPost.receiveShadow = true;
+
+            const lampHead = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.095, 0.145), lampHeadMats);
+            lampHead.position.set(-0.068, 1.255, 0);
+            lampHead.castShadow = true;
+
+            const lampCap = new THREE.Mesh(new THREE.BoxGeometry(0.056, 0.042, 0.056), lampTopRustMat);
+            lampCap.position.set(-0.04, 1.32, 0);
+
             const lampGlow = new THREE.Mesh(
-                new THREE.PlaneGeometry(0.14, 0.09),
-                new THREE.MeshBasicMaterial({ color: 0xfff3d1, side: THREE.DoubleSide })
+                new THREE.PlaneGeometry(0.15, 0.095),
+                new THREE.MeshBasicMaterial({ color: 0xfff3d4, side: THREE.DoubleSide })
             );
             lampGlow.rotation.x = Math.PI / 2;
-            lampGlow.position.set(-0.06, 1.219, 0);
+            lampGlow.position.set(-0.07, 1.206, 0);
 
             lampGroup.add(lampPost, lampHead, lampCap, lampGlow);
-            lampGroup.position.set(0.36, floorY, -1.42);
-            lampGroup.rotation.y = 0.35;
+            lampGroup.position.set(0.36, floorY, -1.26);
+            lampGroup.rotation.y = 0.52;
             interiorGroup.add(lampGroup);
 
-            // 5. Olive-Green Cylindrical Park Trash Bin (right next to lamp post base)
+            // 5. Olive-Green Ribbed Trash Bin + Signature Teal-Slate Square Concrete Pad (visible in topview_2.jpg)
             const binGroup = new THREE.Group();
-            const binMat = new THREE.MeshStandardMaterial({ color: 0x3c612a, roughness: 0.58, metalness: 0.12 });
-            const binRimMat = new THREE.MeshStandardMaterial({ color: 0x2d4a1f, roughness: 0.52, metalness: 0.15 });
-            const binBody = new THREE.Mesh(new THREE.CylinderGeometry(0.074, 0.070, 0.21, 18), binMat);
-            binBody.position.y = 0.105;
-            const binRingTop = new THREE.Mesh(new THREE.TorusGeometry(0.075, 0.008, 8, 18), binRimMat);
+            const padMesh = new THREE.Mesh(
+                new THREE.BoxGeometry(0.18, 0.022, 0.18),
+                new THREE.MeshStandardMaterial({ color: 0x2f5e5c, roughness: 0.8 })
+            );
+            padMesh.position.set(0.02, 0.011, 0.01);
+            padMesh.rotation.y = 0.52;
+            padMesh.receiveShadow = true;
+
+            const binMat = new THREE.MeshStandardMaterial({ color: 0x3b6226, roughness: 0.54, metalness: 0.14 });
+            const binRimMat = new THREE.MeshStandardMaterial({ color: 0x2b4a1b, roughness: 0.48, metalness: 0.18 });
+            const binBody = new THREE.Mesh(new THREE.CylinderGeometry(0.072, 0.068, 0.21, 18), binMat);
+            binBody.position.y = 0.115;
+            binBody.castShadow = true;
+            binBody.receiveShadow = true;
+
+            const binRingTop = new THREE.Mesh(new THREE.TorusGeometry(0.074, 0.0085, 8, 18), binRimMat);
             binRingTop.rotation.x = Math.PI / 2;
-            binRingTop.position.y = 0.205;
-            const binRingMid = new THREE.Mesh(new THREE.TorusGeometry(0.074, 0.006, 8, 18), binRimMat);
+            binRingTop.position.y = 0.214;
+
+            const binRingMid = new THREE.Mesh(new THREE.TorusGeometry(0.072, 0.0065, 8, 18), binRimMat);
             binRingMid.rotation.x = Math.PI / 2;
-            binRingMid.position.y = 0.125;
+            binRingMid.position.y = 0.135;
+
             const binInterior = new THREE.Mesh(
-                new THREE.CircleGeometry(0.066, 16),
-                new THREE.MeshBasicMaterial({ color: 0x162410 })
+                new THREE.CircleGeometry(0.064, 16),
+                new THREE.MeshBasicMaterial({ color: 0x15230e })
             );
             binInterior.rotation.x = -Math.PI / 2;
-            binInterior.position.y = 0.211;
+            binInterior.position.y = 0.221;
 
-            binGroup.add(binBody, binRingTop, binRingMid, binInterior);
-            binGroup.position.set(0.21, floorY, -1.48);
+            binGroup.add(padMesh, binBody, binRingTop, binRingMid, binInterior);
+            binGroup.position.set(0.22, floorY, -1.42);
             interiorGroup.add(binGroup);
 
-            // 6. Purple-Topped 3D Disc Golf Basket (matching frontview.jpg, leftSideView.jpg & topview.jpg)
+            // 6. Purple-Topped 3D Disc Golf Basket (matching frontview_2.jpg, leftSideView_2.jpg & topview_2.jpg)
             basketGroup = new THREE.Group();
-            const poleMat = new THREE.MeshStandardMaterial({ color: 0x5f6773, metalness: 0.65, roughness: 0.35 });
+            const poleMat = new THREE.MeshStandardMaterial({ color: 0x56606d, metalness: 0.65, roughness: 0.35 });
             const purpleBandMat = new THREE.MeshStandardMaterial({
-                color: 0x7356e0,
-                roughness: 0.35,
-                metalness: 0.2,
+                color: 0x6f4ee6,
+                roughness: 0.34,
+                metalness: 0.18,
                 side: THREE.DoubleSide
             });
-            const trayMat = new THREE.MeshStandardMaterial({ color: 0x8f98a6, metalness: 0.6, roughness: 0.38 });
-            const chainMat = new THREE.MeshStandardMaterial({ color: 0xe6edf2, metalness: 0.85, roughness: 0.22 });
+            const trayMat = new THREE.MeshStandardMaterial({ color: 0x8992a0, metalness: 0.62, roughness: 0.36 });
+            const chainMat = new THREE.MeshStandardMaterial({ color: 0xe6edf4, metalness: 0.85, roughness: 0.22 });
 
-            const baseDisk = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 0.03, 16), poleMat);
-            baseDisk.position.y = 0.015;
-            const centerPole = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.72, 12), poleMat);
-            centerPole.position.y = 0.36;
+            const baseDisk = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.11, 0.025, 16), poleMat);
+            baseDisk.position.y = 0.0125;
+            const centerPole = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.56, 12), poleMat);
+            centerPole.position.y = 0.28;
+            centerPole.castShadow = true;
 
-            // Catching Tray
-            const trayBottom = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.12, 0.025, 18), trayMat);
-            trayBottom.position.y = 0.28;
-            const trayRim = new THREE.Mesh(new THREE.TorusGeometry(0.17, 0.012, 10, 22), trayMat);
+            // Open Catching Tray
+            const trayBottom = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.10, 0.02, 18), trayMat);
+            trayBottom.position.y = 0.22;
+            trayBottom.castShadow = true;
+            const trayRim = new THREE.Mesh(new THREE.TorusGeometry(0.148, 0.010, 10, 22), trayMat);
             trayRim.rotation.x = Math.PI / 2;
-            trayRim.position.y = 0.36;
+            trayRim.position.y = 0.29;
 
             for (let i = 0; i < 10; i++) {
                 const ang = (i / 10) * Math.PI * 2;
-                const spoke = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, 0.085, 6), trayMat);
-                spoke.position.set(Math.cos(ang) * 0.155, 0.32, Math.sin(ang) * 0.155);
+                const spoke = new THREE.Mesh(new THREE.CylinderGeometry(0.005, 0.005, 0.072, 6), trayMat);
+                spoke.position.set(Math.cos(ang) * 0.138, 0.255, Math.sin(ang) * 0.138);
                 basketGroup.add(spoke);
             }
 
-            // Iconic Purple Top Band & Cap
-            const topBand = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.17, 0.075, 20, 1, true), purpleBandMat);
-            topBand.position.y = 0.68;
-            const topCap = new THREE.Mesh(new THREE.CylinderGeometry(0.175, 0.175, 0.02, 20), purpleBandMat);
-            topCap.position.y = 0.72;
+            // Iconic Violet-Purple Top Band & Cap
+            const topBand = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.15, 0.055, 20, 1, true), purpleBandMat);
+            topBand.position.y = 0.54;
+            topBand.castShadow = true;
+            const topCap = new THREE.Mesh(new THREE.CylinderGeometry(0.154, 0.154, 0.018, 20), purpleBandMat);
+            topCap.position.y = 0.568;
+            topCap.castShadow = true;
 
             // Hanging Chains (animated when hit by frisbee)
             basketChainsGroup = new THREE.Group();
-            basketChainsGroup.position.y = 0.65;
+            basketChainsGroup.position.y = 0.518;
             for (let i = 0; i < 12; i++) {
                 const ang = (i / 12) * Math.PI * 2;
-                const rTop = 0.135;
-                const rMid = 0.065;
-                const chain = new THREE.Mesh(new THREE.CylinderGeometry(0.005, 0.005, 0.29, 6), chainMat);
-                chain.position.set(Math.cos(ang) * ((rTop + rMid) * 0.5), -0.145, Math.sin(ang) * ((rTop + rMid) * 0.5));
+                const rTop = 0.118;
+                const rMid = 0.052;
+                const chain = new THREE.Mesh(new THREE.CylinderGeometry(0.0042, 0.0042, 0.23, 6), chainMat);
+                chain.position.set(Math.cos(ang) * ((rTop + rMid) * 0.5), -0.115, Math.sin(ang) * ((rTop + rMid) * 0.5));
                 chain.rotation.z = Math.cos(ang) * 0.22;
                 chain.rotation.x = -Math.sin(ang) * 0.22;
                 basketChainsGroup.add(chain);
             }
 
             basketGroup.add(baseDisk, centerPole, trayBottom, trayRim, topBand, topCap, basketChainsGroup);
-            basketGroup.position.set(-0.18, floorY, -2.02);
+            basketGroup.position.set(-0.22, floorY, -1.94);
             interiorGroup.add(basketGroup);
 
-            // Target point inside the purple-topped basket's chains for scoring throws
-            basketTargetLocal.set(-0.18, floorY + 0.52, -2.02);
+            // Sync scoring target point to the purple-topped basket's chains
+            basketTargetLocal.set(-0.22, floorY + 0.41, -1.94);
 
-            // 7. Front-Left Wide Purple Scoreboard Box with Pale Pink Top (exact reference proportions & placement)
+            // 7. Front-Left Wide Magenta-Plum Scoreboard Block with Pale Pink Top (overhanging front-left corner like topview_2.jpg & 45degreeLeft_2.jpg)
             const scoreboardGroup = new THREE.Group();
             const sbTex = createScoreboardTexture(0);
 
-            const purpleSideMat = new THREE.MeshStandardMaterial({ color: 0x6a1b58, roughness: 0.42 });
-            const pinkTopMat = new THREE.MeshStandardMaterial({ color: 0xf9c5e7, roughness: 0.32 });
-            const frontFaceMat = new THREE.MeshStandardMaterial({ map: sbTex, roughness: 0.36 });
+            const purpleSideMat = new THREE.MeshStandardMaterial({ color: 0x62124b, roughness: 0.40 });
+            const pinkTopMat = new THREE.MeshStandardMaterial({ color: 0xfad3ed, roughness: 0.30 });
+            const frontFaceMat = new THREE.MeshStandardMaterial({ map: sbTex, roughness: 0.34 });
 
             const scoreBoxMaterials = [
                 purpleSideMat, // +X
@@ -1647,9 +1976,21 @@
                 purpleSideMat  // -Z
             ];
 
-            const scoreBox = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.34, 0.24), scoreBoxMaterials);
+            const scoreBox = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.34, 0.22), scoreBoxMaterials);
+            scoreBox.castShadow = true;
+            scoreBox.receiveShadow = true;
             scoreboardGroup.add(scoreBox);
-            scoreboardGroup.position.set(-0.56, floorY - 0.07, -0.56);
+
+            // Subtle purple back-lip trim along the grass seam matching topview_2.jpg
+            const backLip = new THREE.Mesh(
+                new THREE.BoxGeometry(0.84, 0.03, 0.06),
+                new THREE.MeshStandardMaterial({ color: 0x7a2a75, roughness: 0.45 })
+            );
+            backLip.position.set(0, 0.158, -0.085);
+            scoreboardGroup.add(backLip);
+
+            // Positioned overhanging slightly past the front-left corner of the grass slab, top nearly flush with grass
+            scoreboardGroup.position.set(-0.68, floorY - 0.145, grassCenterZ + grassD * 0.5 + 0.07);
             interiorGroup.add(scoreboardGroup);
 
             // Ensure all interior meshes render strictly AFTER the occluder depth mask (-10)
