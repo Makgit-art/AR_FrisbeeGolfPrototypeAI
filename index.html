@@ -271,6 +271,7 @@
             height: 4px;
             background-color: #74ED63;
             z-index: 20;
+            transition: bottom 0.28s cubic-bezier(0.22, 1, 0.36, 1);
         }
 
         /* Game Over UI Overlay */
@@ -401,6 +402,26 @@
             margin-top: 1.5em;
         }
 
+        /* Subtle Non-Blocking Camera Status Toast */
+        #status-toast {
+            display: none;
+            position: fixed;
+            top: 16px;
+            left: 50%;
+            transform: translateX(-50%);
+            z-index: 260;
+            background: rgba(15, 23, 42, 0.88);
+            color: #F8FAFC;
+            border: 1px solid rgba(139, 77, 255, 0.7);
+            border-radius: 12px;
+            padding: 10px 16px;
+            font-family: 'Nunito', sans-serif;
+            font-size: 0.9rem;
+            text-align: center;
+            max-width: 86vw;
+            pointer-events: none;
+        }
+
         @keyframes pulse {
             0%, 100% {
                 transform: scale(1);
@@ -470,6 +491,9 @@
         </svg>
     </div>
 
+    <!-- Non-Blocking Camera Status Message -->
+    <div id="status-toast"></div>
+
     <!-- Main UI Layer Overlay (First Black Screen Shows Start Game + Notes) -->
     <div id="ui-layer">
         <!-- Center Start Button -->
@@ -522,175 +546,801 @@
                 </svg>
             </div>
         </div>
-
     </div>
+
+    <!-- AR Experience Audio Assets -->
+    <audio id="audio-outdoors-ambience" src="outdoorsDayTime_Ambience.wav" preload="auto" loop playsinline></audio>
+    <audio id="audio-calm-narrator" src="VoiceOver_CalmNarrator.wav" preload="auto" playsinline></audio>
+    <audio id="audio-game-time-vo" src="VoiceOver_GameTime.wav" preload="auto" playsinline></audio>
+    <audio id="audio-game-time-score" preload="auto" loop playsinline>
+        <source src="gametimescore.WAV" type="audio/wav">
+        <source src="gametimescore.wav" type="audio/wav">
+    </audio>
 
     <!-- Application Logic -->
     <script>
         // ============================================================
-        // 1. GAME STATE, XR ORIGIN & ONE-EURO FILTER CONFIGURATION
+        // 1. GLOBAL STATE & CONFIGURATION
         // ============================================================
-        let isGameActive = false;
+        const ROUND_DURATION_SEC = 45;
+        const POWER_SWEEP_SPEED = 115; // Percent per second
+        const HIT_TOLERANCE = 8.5;     // +/- percent around green target tick
+        const ANCHOR_DEPTH = 2.65;     // Default world distance from camera to portal opening
+
         let hasGameStarted = false;
-        let isScanningMarker = false;
-        let isCharging = false;
-        let currentPower = 0;
-        let powerDirection = 1;
-        const chargeSpeed = 95; // Percentage per second
-        let targetPower = 50;
-        const tolerance = 6; // +/- 6% for purple line hitting green line
+        let isScanning = false;
+        let isEnvironmentSpawned = false;
+        let isGameActive = false;
+        let isGameOver = false;
+        let uiPhase = 'start'; // 'start' | 'scanning' | 'browsing' | 'gametime' | 'gameover'
 
         let score = 0;
-        let isGameOver = false;
-
-        // UI Flow & Countdown State ('start' | 'scanning' | 'browsing' | 'gametime' | 'gameover')
-        let uiPhase = 'start';
-        const ROUND_DURATION_SEC = 45;
-        let timeLeft = ROUND_DURATION_SEC;
-        let isCountdownActive = false;
+        let roundTimeLeft = ROUND_DURATION_SEC;
         let lastDisplayedSecond = ROUND_DURATION_SEC;
         let tapHoldTimerId = null;
 
-        // Three.js Variables
-        let scene, camera, renderer, targetTemplateMesh;
-        let xrOrigin, cameraOffset, trackablesRoot; // Unity-style XR Origin hierarchy
-        let activeTargets = [];
-        let currentTarget = null;
-        let controls = null; // Mobile DeviceOrientationControls
-        let lastTime = 0;
-        let isAnimationLoopStarted = false;
+        // Slingshot Meter & Frisbee State
+        let isCharging = false;
+        let currentPower = 0;
+        let powerDirection = 1;
+        let targetPercent = 50;
+        let frisbeeActive = false;
+        let frisbeeProgress = 0;
+        let frisbeeDuration = 0.92;
+        let frisbeeWillScore = false;
+        let frisbeeStartLocal = new THREE.Vector3();
+        let frisbeeControlLocal = new THREE.Vector3();
+        let frisbeeEndLocal = new THREE.Vector3();
+        let chainRattleTimer = 0;
 
-        // 3D Park Diorama Dimensions (8.5" x 11" footprint in meters)
-        const DIORAMA_WIDTH_M = 0.2159;  // 8.5 inches
-        const DIORAMA_DEPTH_M = 0.2794;  // 11.0 inches
-        const CAVITY_HEIGHT_M = 0.295;   // Fits tall hero tree cleanly inside portal
-        const INITIAL_ANCHOR_DIST = 0.9144; // 3 feet initial distance
-        const PORTAL_BASE_SCALE = 2.0;   // Doubled constant physical scale
+        // ============================================================
+        // 1B. MOBILE-SAFE AUDIO MANAGER (.WAV PLAYBACK BY UI PHASE)
+        // ============================================================
+        const AUDIO_CONFIG = {
+            outdoorsAmbience: { id: 'audio-outdoors-ambience', loop: true,  volume: 0.55 },
+            calmNarrator:     { id: 'audio-calm-narrator',     loop: false, volume: 1.0  },
+            gameTimeVO:       { id: 'audio-game-time-vo',      loop: false, volume: 1.0  },
+            gameTimeScore:    { id: 'audio-game-time-score',   loop: true,  volume: 0.60, duckedVolume: 0.35 }
+        };
 
-        // Industry-standard One-Euro Filter: rock-steady when still, near-zero lag when moving
-        class OneEuroFilter {
-            constructor(minCutoff = 2.0, beta = 45.0, dCutoff = 1.0) {
-                this.minCutoff = minCutoff;
-                this.beta = beta;
-                this.dCutoff = dCutoff;
-                this.xPrev = null;
-                this.dxPrev = 0;
-                this.tPrev = null;
-            }
-            reset(val, t) {
-                this.xPrev = val;
-                this.dxPrev = 0;
-                this.tPrev = t;
-            }
-            alpha(cutoff, dt) {
-                const tau = 1.0 / (2 * Math.PI * cutoff);
-                return 1.0 / (1.0 + tau / Math.max(dt, 1e-4));
-            }
-            filter(val, t) {
-                if (this.xPrev === null || this.tPrev === null) {
-                    this.reset(val, t);
-                    return val;
-                }
-                const dt = Math.max((t - this.tPrev) / 1000, 1 / 120);
-                this.tPrev = t;
-                const dx = (val - this.xPrev) / dt;
-                const aD = this.alpha(this.dCutoff, dt);
-                const dxHat = aD * dx + (1 - aD) * this.dxPrev;
-                this.dxPrev = dxHat;
+        const activeAudioKeys = new Set();
+        const pendingAudioRetryKeys = new Set();
+        let audioElementsUnlocked = false;
+        let audioListenersBound = false;
 
-                const cutoff = this.minCutoff + this.beta * Math.abs(dxHat);
-                const aX = this.alpha(cutoff, dt);
-                const xHat = aX * val + (1 - aX) * this.xPrev;
-                this.xPrev = xHat;
-                return xHat;
+        function getAudioElement(key) {
+            const cfg = AUDIO_CONFIG[key];
+            return cfg ? document.getElementById(cfg.id) : null;
+        }
+
+        function bindAudioListenersOnce() {
+            if (audioListenersBound) return;
+            audioListenersBound = true;
+
+            // Smoothly raise background score volume once VoiceOver_GameTime finishes speaking
+            const voEl = getAudioElement('gameTimeVO');
+            if (voEl) {
+                voEl.addEventListener('ended', () => {
+                    activeAudioKeys.delete('gameTimeVO');
+                    const scoreEl = getAudioElement('gameTimeScore');
+                    if (scoreEl && activeAudioKeys.has('gameTimeScore')) {
+                        scoreEl.volume = AUDIO_CONFIG.gameTimeScore.volume;
+                    }
+                });
+            }
+
+            const calmEl = getAudioElement('calmNarrator');
+            if (calmEl) {
+                calmEl.addEventListener('ended', () => {
+                    activeAudioKeys.delete('calmNarrator');
+                });
             }
         }
 
-        // XR Origin Real-World Tracking State
-        const xrOriginState = {
-            referenceRadiusNorm: 0.14,
-            trackedDistance: INITIAL_ANCHOR_DIST,
-            smoothedNormX: 0.5,
-            smoothedNormY: 0.5,
-            trackedScaleNorm: 0.14,
-            filterX: new OneEuroFilter(2.2, 55.0, 1.0),
-            filterY: new OneEuroFilter(2.2, 55.0, 1.0),
-            filterScale: new OneEuroFilter(0.6, 8.0, 1.0),
-            isReticleLocked: false,
-            lastVideoTime: -1,
-            lastMatchVideoTime: -1,
-            anchorScreenUpAngle: 0
-        };
+        // Prime all audio elements synchronously inside a user gesture for iOS Safari / Android Chrome
+        function unlockAllAudio() {
+            bindAudioListenersOnce();
+            if (audioElementsUnlocked) return;
+            audioElementsUnlocked = true;
 
-        // Captured Visual Image Template (ZNCC) for Sub-Pixel Locking onto the Scannable Image
-        const reticleTemplate = {
-            valid: false,
-            fineU: null,
-            fineV: null,
-            fineVals: null,
-            fineCount: 0,
-            coarseU: null,
-            coarseV: null,
-            coarseVals: null,
-            coarseCount: 0,
-            baseRadiusNorm: 0.14
-        };
+            Object.keys(AUDIO_CONFIG).forEach((key) => {
+                const el = getAudioElement(key);
+                if (!el) return;
+                el.loop = AUDIO_CONFIG[key].loop;
 
-        // Offscreen Luminance Canvas for Object-Fit-Cover Matched Tracking
-        const trackCanvas = document.createElement('canvas');
-        const trackCtx = trackCanvas.getContext('2d', { willReadFrequently: true });
-        const TRACK_MAX_DIM = 160;
+                if (activeAudioKeys.has(key)) return;
+                el.muted = true;
+                try {
+                    const playPromise = el.play();
+                    if (playPromise && typeof playPromise.then === 'function') {
+                        playPromise.then(() => {
+                            if (!activeAudioKeys.has(key)) {
+                                el.pause();
+                                el.currentTime = 0;
+                            }
+                            el.muted = false;
+                        }).catch(() => {
+                            el.muted = false;
+                        });
+                    } else {
+                        if (!activeAudioKeys.has(key)) {
+                            el.pause();
+                            el.currentTime = 0;
+                        }
+                        el.muted = false;
+                    }
+                } catch (err) {
+                    el.muted = false;
+                }
+            });
+        }
 
-        // World-Space Anchor & Visual Reticle Tracking Variables
-        let anchorQuaternion = new THREE.Quaternion();
-        let lastDetectedNormX = 0.5;
-        let lastDetectedNormY = 0.5;
-        let lostTrackFrames = 0;
+        function stopAudioTrack(key) {
+            activeAudioKeys.delete(key);
+            pendingAudioRetryKeys.delete(key);
+            const el = getAudioElement(key);
+            if (!el) return;
+            try {
+                el.pause();
+                el.currentTime = 0;
+            } catch (err) {
+                // Ignore media reset errors when audio has not loaded yet
+            }
+        }
 
-        // Live Scanner Detection State (Multi-Frame Averaged for Pop-Free Spawn)
-        let lastScanCheckTime = 0;
-        let scanDetectHits = 0;
-        let lastScanNormX = 0.5;
-        let lastScanNormY = 0.5;
-        let scanAccumX = 0;
-        let scanAccumY = 0;
-        let scanAccumR = 0;
+        function stopAllAudio() {
+            Object.keys(AUDIO_CONFIG).forEach((key) => stopAudioTrack(key));
+        }
 
-        // Dynamic 3D Block Scoreboard Canvas & Texture
+        function playAudioTrack(key, volumeOverride) {
+            bindAudioListenersOnce();
+            const cfg = AUDIO_CONFIG[key];
+            const el = getAudioElement(key);
+            if (!cfg || !el) return;
+
+            activeAudioKeys.add(key);
+            pendingAudioRetryKeys.delete(key);
+
+            try {
+                el.loop = cfg.loop;
+                el.muted = false;
+                el.volume = (typeof volumeOverride === 'number') ? volumeOverride : cfg.volume;
+                el.currentTime = 0;
+                const playPromise = el.play();
+                if (playPromise && typeof playPromise.catch === 'function') {
+                    playPromise.catch((err) => {
+                        if (activeAudioKeys.has(key)) {
+                            pendingAudioRetryKeys.add(key);
+                        }
+                        console.warn(`Audio playback deferred for ${key}:`, err);
+                    });
+                }
+            } catch (err) {
+                if (activeAudioKeys.has(key)) {
+                    pendingAudioRetryKeys.add(key);
+                }
+            }
+        }
+
+        function retryPendingAudio() {
+            if (pendingAudioRetryKeys.size === 0) return;
+            const keysToRetry = Array.from(pendingAudioRetryKeys);
+            pendingAudioRetryKeys.clear();
+            keysToRetry.forEach((key) => {
+                if (!activeAudioKeys.has(key)) return;
+                const el = getAudioElement(key);
+                if (!el) return;
+                el.muted = false;
+                const playPromise = el.play();
+                if (playPromise && typeof playPromise.catch === 'function') {
+                    playPromise.catch(() => {
+                        if (activeAudioKeys.has(key)) pendingAudioRetryKeys.add(key);
+                    });
+                }
+            });
+        }
+
+        // AR Browsing UI Audio: Play daytime ambience + calm narrator once 3D environment spawns
+        function playARBrowsingAudio() {
+            stopAudioTrack('gameTimeVO');
+            stopAudioTrack('gameTimeScore');
+            playAudioTrack('outdoorsAmbience');
+            playAudioTrack('calmNarrator');
+        }
+
+        // Game Time UI Audio: Stop browsing audio, start Game Time voiceover + score music
+        function playGameTimeAudio() {
+            stopAudioTrack('outdoorsAmbience');
+            stopAudioTrack('calmNarrator');
+            playAudioTrack('gameTimeVO');
+            playAudioTrack('gameTimeScore', AUDIO_CONFIG.gameTimeScore.duckedVolume);
+        }
+
+        // ============================================================
+        // 2. ONE-EURO ADAPTIVE FILTER (ZERO-LAG + JITTER-FREE TRACKING)
+        // ============================================================
+        class LowPassFilter {
+            constructor(alpha, initVal = 0) {
+                this.y = initVal;
+                this.s = initVal;
+                this.initialized = false;
+                this.alpha = alpha;
+            }
+            filter(value, alpha) {
+                this.alpha = alpha;
+                if (!this.initialized) {
+                    this.s = value;
+                    this.initialized = true;
+                } else {
+                    this.s = alpha * value + (1.0 - alpha) * this.s;
+                }
+                this.y = value;
+                return this.s;
+            }
+            hasLastRawValue() {
+                return this.initialized;
+            }
+            lastRawValue() {
+                return this.y;
+            }
+            reset(val = 0) {
+                this.y = val;
+                this.s = val;
+                this.initialized = false;
+            }
+        }
+
+        class OneEuroFilter {
+            constructor(minCutoff = 1.6, beta = 0.09, dCutoff = 1.0) {
+                this.minCutoff = minCutoff;
+                this.beta = beta;
+                this.dCutoff = dCutoff;
+                this.xFilter = new LowPassFilter(1.0);
+                this.dxFilter = new LowPassFilter(1.0);
+                this.lastTime = null;
+            }
+            alpha(cutoff, dt) {
+                const tau = 1.0 / (2.0 * Math.PI * cutoff);
+                return 1.0 / (1.0 + tau / Math.max(dt, 1e-4));
+            }
+            filter(value, timestampSec) {
+                if (this.lastTime === null) {
+                    this.lastTime = timestampSec;
+                    this.dxFilter.filter(0, 1.0);
+                    return this.xFilter.filter(value, 1.0);
+                }
+                const dt = Math.max(timestampSec - this.lastTime, 1 / 240);
+                this.lastTime = timestampSec;
+                const dValue = this.xFilter.hasLastRawValue()
+                    ? (value - this.xFilter.lastRawValue()) / dt
+                    : 0.0;
+                const edValue = this.dxFilter.filter(dValue, this.alpha(this.dCutoff, dt));
+                const cutoff = this.minCutoff + this.beta * Math.abs(edValue);
+                return this.xFilter.filter(value, this.alpha(cutoff, dt));
+            }
+            reset(val = 0) {
+                this.xFilter.reset(val);
+                this.dxFilter.reset(0);
+                this.lastTime = null;
+            }
+        }
+
+        // ============================================================
+        // 3. THREE.JS & UNITY-STYLE XR ORIGIN VARIABLES
+        // ============================================================
+        let scene, camera, renderer;
+        let xrOrigin, cameraOffset, worldAnchor;
+        let deviceControls = null;
+        let hasDeviceOrientation = false;
+        let isDraggingCamera = false;
+        let lastDragX = 0;
+        let lastDragY = 0;
+        let manualYaw = 0;
+        let manualPitch = 0;
+
+        // 3D Diorama Interactive Objects
+        let basketGroup = null;
+        let basketChainsGroup = null;
+        let basketTargetLocal = new THREE.Vector3(0, -0.22, -2.55);
+        let frisbeeMesh = null;
         let scoreCanvas = null;
         let scoreCtx = null;
         let scoreTexture = null;
-
-        // Frisbee Physics & Basket-Entry Animation State
-        let frisbeeMesh = null;
-        let frisbeeActive = false;
-        let frisbeeIsHit = false;
-        let frisbeePhase = 'idle'; // 'idle' | 'flying' | 'entering'
-        let frisbeeFlightTime = 0;
-        let frisbeeFlightDuration = 0.62;
-        let frisbeeEnterTime = 0;
-        const frisbeeEnterDuration = 0.45;
-        const frisbeeStartPos = new THREE.Vector3();
-        const frisbeeControlPoint = new THREE.Vector3();
-        const frisbeeTargetPoint = new THREE.Vector3();
-        const frisbeeDropStart = new THREE.Vector3();
-        const frisbeeDropEnd = new THREE.Vector3();
-
-        // Desktop Fallback Camera Look State
-        let isDraggingLook = false;
-        let prevMouseX = 0;
-        let prevMouseY = 0;
-        let desktopYaw = 0;
-        let desktopPitch = 0;
+        let cloudsGroup = null;
 
         // ============================================================
-        // 2. CAMERA FEED ACCESS
+        // 4. REAL-TIME ZNCC VISUAL TEMPLATE TRACKER STATE
         // ============================================================
+        const TRACK_W = 160;
+        const TRACK_H = 120;
+        const TEMPLATE_HALF = 11; // 23x23 circularly-masked ZNCC patch
+        const TEMPLATE_SIZE = TEMPLATE_HALF * 2 + 1;
+
+        const trackerCanvas = document.createElement('canvas');
+        trackerCanvas.width = TRACK_W;
+        trackerCanvas.height = TRACK_H;
+        const trackerCtx = trackerCanvas.getContext('2d', { willReadFrequently: true });
+
+        let grayFrame = new Float32Array(TRACK_W * TRACK_H);
+        let lastVideoTime = -1;
+        let cameraReady = false;
+        let reticleStableFrames = 0;
+
+        // Captured circular ZNCC template of the scannable image
+        let templateSamples = []; // Array of { dx, dy, val }
+        let templateCaptured = false;
+        let spawnCameraRoll = 0;
+        let lastTrackedU = 0.5;
+        let lastTrackedV = 0.5;
+        let lastTrackedScale = 1.0;
+        let isVisualLocked = false;
+        let missedVisualFrames = 0;
+
+        // One-Euro Filters for ultra-responsive, jitter-free screen lock
+        const uEuroFilter = new OneEuroFilter(1.8, 0.14, 1.0);
+        const vEuroFilter = new OneEuroFilter(1.8, 0.14, 1.0);
+        const scaleEuroFilter = new OneEuroFilter(1.2, 0.04, 1.0);
+
+        // Scratch vectors to avoid per-frame GC allocations
+        const tmpVecA = new THREE.Vector3();
+        const tmpVecB = new THREE.Vector3();
+        const tmpVecC = new THREE.Vector3();
+        const tmpQuat = new THREE.Quaternion();
+        const tmpEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+
+        // ============================================================
+        // 5. THREE.JS INITIALIZATION & 3D LAKE AQUITAINE PARK DIORAMA
+        // ============================================================
+        function initThreeScene() {
+            const container = document.getElementById('three-container');
+
+            scene = new THREE.Scene();
+
+            // Unity-style XR Origin hierarchy: xrOrigin -> cameraOffset -> camera
+            xrOrigin = new THREE.Group();
+            cameraOffset = new THREE.Group();
+            worldAnchor = new THREE.Group();
+            worldAnchor.visible = false;
+
+            camera = new THREE.PerspectiveCamera(
+                62,
+                window.innerWidth / Math.max(window.innerHeight, 1),
+                0.05,
+                120
+            );
+
+            cameraOffset.add(camera);
+            xrOrigin.add(cameraOffset);
+            xrOrigin.add(worldAnchor);
+            scene.add(xrOrigin);
+
+            renderer = new THREE.WebGLRenderer({
+                antialias: true,
+                alpha: true,
+                powerPreference: 'high-performance'
+            });
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.sortObjects = true;
+            renderer.outputEncoding = THREE.sRGBEncoding;
+            renderer.setClearColor(0x000000, 0);
+
+            container.innerHTML = '';
+            container.appendChild(renderer.domElement);
+
+            // Bright natural daytime park lighting
+            const hemiLight = new THREE.HemisphereLight(0xd9f2ff, 0x4b7a38, 0.95);
+            hemiLight.position.set(0, 12, 0);
+            scene.add(hemiLight);
+
+            const sunLight = new THREE.DirectionalLight(0xfff8e7, 1.15);
+            sunLight.position.set(5, 9, 6);
+            scene.add(sunLight);
+
+            const fillLight = new THREE.DirectionalLight(0xc2e9fb, 0.4);
+            fillLight.position.set(-5, 3, 2);
+            scene.add(fillLight);
+
+            buildHoleInTheWallEnvironment();
+            buildFrisbee();
+
+            window.addEventListener('resize', handleResize);
+        }
+
+        function handleResize() {
+            if (!camera || !renderer) return;
+            camera.aspect = window.innerWidth / Math.max(window.innerHeight, 1);
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        function createScoreboardTexture(val) {
+            if (!scoreCanvas) {
+                scoreCanvas = document.createElement('canvas');
+                scoreCanvas.width = 256;
+                scoreCanvas.height = 256;
+                scoreCtx = scoreCanvas.getContext('2d');
+                scoreTexture = new THREE.CanvasTexture(scoreCanvas);
+                scoreTexture.encoding = THREE.sRGBEncoding;
+            }
+
+            // Purple scoreboard face with subtle inner frame
+            scoreCtx.fillStyle = '#6B2FA0';
+            scoreCtx.fillRect(0, 0, 256, 256);
+
+            scoreCtx.strokeStyle = '#FF90D4';
+            scoreCtx.lineWidth = 14;
+            scoreCtx.strokeRect(12, 12, 232, 232);
+
+            scoreCtx.fillStyle = '#FFE3F5';
+            scoreCtx.font = 'bold 34px Nunito, Arial, sans-serif';
+            scoreCtx.textAlign = 'center';
+            scoreCtx.textBaseline = 'middle';
+            scoreCtx.fillText('SCORE', 128, 58);
+
+            scoreCtx.fillStyle = '#FFFFFF';
+            scoreCtx.font = 'italic bold 118px Shrikhand, Georgia, serif';
+            scoreCtx.strokeStyle = '#2B0D47';
+            scoreCtx.lineWidth = 10;
+            const text = String(val);
+            scoreCtx.strokeText(text, 128, 158);
+            scoreCtx.fillText(text, 128, 158);
+
+            scoreTexture.needsUpdate = true;
+            return scoreTexture;
+        }
+
+        function update3DScoreboard(newScore) {
+            createScoreboardTexture(newScore);
+        }
+
+        // Build recessed 3D Lake Aquitaine park + anti-Z-fighting AR occluder box
+        function buildHoleInTheWallEnvironment() {
+            const portalW = 1.38;
+            const portalH = 1.66;
+            const boxW = 3.4;
+            const boxH = 3.0;
+            const boxDepth = 5.4;
+
+            // --- A. ANTI-Z-FIGHTING AR OCCLUDER SHELL (Hides Exterior Sides Behind Wall) ---
+            const occluderMat = new THREE.MeshBasicMaterial({
+                color: 0x000000,
+                colorWrite: false,
+                depthWrite: true,
+                side: THREE.FrontSide
+            });
+
+            const occluderGroup = new THREE.Group();
+            const apronSize = 4.6;
+
+            // Front wall mask with rectangular cutout matching portalW x portalH
+            const topMask = new THREE.Mesh(
+                new THREE.PlaneGeometry(portalW + apronSize * 2, apronSize),
+                occluderMat
+            );
+            topMask.position.set(0, portalH * 0.5 + apronSize * 0.5, 0.01);
+            topMask.renderOrder = -10;
+            occluderGroup.add(topMask);
+
+            const bottomMask = new THREE.Mesh(
+                new THREE.PlaneGeometry(portalW + apronSize * 2, apronSize),
+                occluderMat
+            );
+            bottomMask.position.set(0, -portalH * 0.5 - apronSize * 0.5, 0.01);
+            bottomMask.renderOrder = -10;
+            occluderGroup.add(bottomMask);
+
+            const leftMask = new THREE.Mesh(
+                new THREE.PlaneGeometry(apronSize, portalH),
+                occluderMat
+            );
+            leftMask.position.set(-portalW * 0.5 - apronSize * 0.5, 0, 0.01);
+            leftMask.renderOrder = -10;
+            occluderGroup.add(leftMask);
+
+            const rightMask = new THREE.Mesh(
+                new THREE.PlaneGeometry(apronSize, portalH),
+                occluderMat
+            );
+            rightMask.position.set(portalW * 0.5 + apronSize * 0.5, 0, 0.01);
+            rightMask.renderOrder = -10;
+            occluderGroup.add(rightMask);
+
+            // Outer bounding occluder box around the recessed park volume (offset outward by 0.04m to prevent Z-fighting)
+            const outerShellGeo = new THREE.BoxGeometry(boxW + 0.08, boxH + 0.08, boxDepth + 0.08);
+            const outerShell = new THREE.Mesh(outerShellGeo, occluderMat);
+            outerShell.position.set(0, 0, -boxDepth * 0.5 - 0.05);
+            outerShell.renderOrder = -10;
+            occluderGroup.add(outerShell);
+
+            worldAnchor.add(occluderGroup);
+
+            // --- B. SUBTLE PORTAL RIM FRAME ("Hole in the Wall" Edge Depth) ---
+            const rimThickness = 0.055;
+            const rimDepth = 0.14;
+            const rimMat = new THREE.MeshStandardMaterial({
+                color: 0x3b2f4a,
+                roughness: 0.65,
+                metalness: 0.15
+            });
+
+            const rimTop = new THREE.Mesh(new THREE.BoxGeometry(portalW + rimThickness * 2, rimThickness, rimDepth), rimMat);
+            rimTop.position.set(0, portalH * 0.5 + rimThickness * 0.5, -rimDepth * 0.5);
+            worldAnchor.add(rimTop);
+
+            const rimBottom = new THREE.Mesh(new THREE.BoxGeometry(portalW + rimThickness * 2, rimThickness, rimDepth), rimMat);
+            rimBottom.position.set(0, -portalH * 0.5 - rimThickness * 0.5, -rimDepth * 0.5);
+            worldAnchor.add(rimBottom);
+
+            const rimLeft = new THREE.Mesh(new THREE.BoxGeometry(rimThickness, portalH, rimDepth), rimMat);
+            rimLeft.position.set(-portalW * 0.5 - rimThickness * 0.5, 0, -rimDepth * 0.5);
+            worldAnchor.add(rimLeft);
+
+            const rimRight = new THREE.Mesh(new THREE.BoxGeometry(rimThickness, portalH, rimDepth), rimMat);
+            rimRight.position.set(portalW * 0.5 + rimThickness * 0.5, 0, -rimDepth * 0.5);
+            worldAnchor.add(rimRight);
+
+            // --- C. INTERIOR SKYBOX & PARK DIORAMA ---
+            const interiorGroup = new THREE.Group();
+
+            // Daytime sky gradient canvas texture
+            const skyCanvas = document.createElement('canvas');
+            skyCanvas.width = 64;
+            skyCanvas.height = 256;
+            const sCtx = skyCanvas.getContext('2d');
+            const skyGrad = sCtx.createLinearGradient(0, 0, 0, 256);
+            skyGrad.addColorStop(0.0, '#38A3F1');
+            skyGrad.addColorStop(0.55, '#89D4FF');
+            skyGrad.addColorStop(0.85, '#D7F3FF');
+            skyGrad.addColorStop(1.0, '#E8F7E4');
+            sCtx.fillStyle = skyGrad;
+            sCtx.fillRect(0, 0, 64, 256);
+            const skyTex = new THREE.CanvasTexture(skyCanvas);
+            skyTex.encoding = THREE.sRGBEncoding;
+
+            const skyMat = new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide });
+            const interiorSkyBox = new THREE.Mesh(
+                new THREE.BoxGeometry(boxW, boxH, boxDepth),
+                skyMat
+            );
+            interiorSkyBox.position.set(0, 0, -boxDepth * 0.5 - 0.01);
+            interiorGroup.add(interiorSkyBox);
+
+            // Floating fluffy clouds
+            cloudsGroup = new THREE.Group();
+            const cloudMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+            const cloudConfigs = [
+                [-0.85, 0.92, -3.9, 1.0],
+                [0.72, 1.02, -4.3, 1.15],
+                [-0.05, 0.85, -4.7, 0.85]
+            ];
+            cloudConfigs.forEach(([cx, cy, cz, s]) => {
+                const c = new THREE.Group();
+                const p1 = new THREE.Mesh(new THREE.SphereGeometry(0.24 * s, 10, 10), cloudMat);
+                const p2 = new THREE.Mesh(new THREE.SphereGeometry(0.18 * s, 10, 10), cloudMat);
+                p2.position.set(0.2 * s, -0.04 * s, 0);
+                const p3 = new THREE.Mesh(new THREE.SphereGeometry(0.17 * s, 10, 10), cloudMat);
+                p3.position.set(-0.2 * s, -0.05 * s, 0.03 * s);
+                c.add(p1, p2, p3);
+                c.position.set(cx, cy, cz);
+                cloudsGroup.add(c);
+            });
+            interiorGroup.add(cloudsGroup);
+
+            // Lush grass park floor
+            const grassMat = new THREE.MeshStandardMaterial({ color: 0x58b847, roughness: 0.92 });
+            const grassFloor = new THREE.Mesh(new THREE.PlaneGeometry(boxW - 0.04, boxDepth - 0.04), grassMat);
+            grassFloor.rotation.x = -Math.PI / 2;
+            grassFloor.position.set(0, -0.82, -boxDepth * 0.5);
+            interiorGroup.add(grassFloor);
+
+            // Rolling distant hills
+            const hillMat = new THREE.MeshStandardMaterial({ color: 0x4ca43e, roughness: 0.9 });
+            const hill1 = new THREE.Mesh(new THREE.SphereGeometry(1.35, 16, 12), hillMat);
+            hill1.scale.set(1.25, 0.32, 0.85);
+            hill1.position.set(-0.95, -0.92, -4.45);
+            interiorGroup.add(hill1);
+
+            const hill2 = new THREE.Mesh(new THREE.SphereGeometry(1.45, 16, 12), hillMat);
+            hill2.scale.set(1.2, 0.36, 0.85);
+            hill2.position.set(0.95, -0.92, -4.55);
+            interiorGroup.add(hill2);
+
+            // Lake Aquitaine shimmer strip in far background
+            const waterMat = new THREE.MeshStandardMaterial({
+                color: 0x47b5e6,
+                roughness: 0.25,
+                metalness: 0.2
+            });
+            const lakeMesh = new THREE.Mesh(new THREE.PlaneGeometry(boxW - 0.1, 0.95), waterMat);
+            lakeMesh.rotation.x = -Math.PI / 2;
+            lakeMesh.position.set(0, -0.805, -4.55);
+            interiorGroup.add(lakeMesh);
+
+            // Winding park footpath leading toward the disc golf basket
+            const pathMat = new THREE.MeshStandardMaterial({ color: 0xd9cbb0, roughness: 0.95 });
+            for (let i = 0; i < 8; i++) {
+                const seg = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.26, 0.02, 12), pathMat);
+                const zPos = -0.55 - i * 0.45;
+                const xPos = Math.sin(i * 0.62) * 0.24;
+                seg.position.set(xPos, -0.805, zPos);
+                seg.scale.set(1.25, 1, 1.35);
+                interiorGroup.add(seg);
+            }
+
+            // Park Trees (Left & Right Framing)
+            const trunkMat = new THREE.MeshStandardMaterial({ color: 0x6b4423, roughness: 0.9 });
+            const leafMat1 = new THREE.MeshStandardMaterial({ color: 0x2f8f3c, roughness: 0.85 });
+            const leafMat2 = new THREE.MeshStandardMaterial({ color: 0x3ea647, roughness: 0.85 });
+
+            const treePositions = [
+                [-1.12, -0.82, -1.75, 0.95],
+                [1.15,  -0.82, -1.95, 1.05],
+                [-1.08, -0.82, -3.55, 1.2],
+                [1.06,  -0.82, -3.65, 1.15],
+                [-0.55, -0.82, -4.15, 0.85],
+                [0.62,  -0.82, -4.05, 0.9]
+            ];
+
+            treePositions.forEach(([tx, ty, tz, s], idx) => {
+                const tree = new THREE.Group();
+                const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.06 * s, 0.09 * s, 0.68 * s, 8), trunkMat);
+                trunk.position.y = 0.34 * s;
+                tree.add(trunk);
+
+                const mat = idx % 2 === 0 ? leafMat1 : leafMat2;
+                const foliage1 = new THREE.Mesh(new THREE.DodecahedronGeometry(0.36 * s, 1), mat);
+                foliage1.position.set(0, 0.78 * s, 0);
+                const foliage2 = new THREE.Mesh(new THREE.DodecahedronGeometry(0.26 * s, 1), leafMat2);
+                foliage2.position.set(0.16 * s, 0.65 * s, 0.08 * s);
+                const foliage3 = new THREE.Mesh(new THREE.DodecahedronGeometry(0.25 * s, 1), leafMat1);
+                foliage3.position.set(-0.15 * s, 0.68 * s, -0.06 * s);
+
+                tree.add(foliage1, foliage2, foliage3);
+                tree.position.set(tx, ty, tz);
+                interiorGroup.add(tree);
+            });
+
+            // --- D. 3D DISC GOLF BASKET ---
+            basketGroup = new THREE.Group();
+            const poleMat = new THREE.MeshStandardMaterial({ color: 0xd9dee3, metalness: 0.65, roughness: 0.3 });
+            const bandMat = new THREE.MeshStandardMaterial({ color: 0xffd026, roughness: 0.35, metalness: 0.25 });
+            const trayMat = new THREE.MeshStandardMaterial({ color: 0xbac4cc, metalness: 0.55, roughness: 0.38 });
+            const chainMat = new THREE.MeshStandardMaterial({ color: 0xe6edf2, metalness: 0.8, roughness: 0.25 });
+
+            // Base & Center Pole
+            const baseDisk = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.21, 0.04, 16), poleMat);
+            baseDisk.position.y = 0.02;
+            const centerPole = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 1.02, 12), poleMat);
+            centerPole.position.y = 0.51;
+
+            // Catching Tray
+            const trayBottom = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.18, 0.03, 18), trayMat);
+            trayBottom.position.y = 0.44;
+            const trayRim = new THREE.Mesh(new THREE.TorusGeometry(0.25, 0.016, 10, 24), trayMat);
+            trayRim.rotation.x = Math.PI / 2;
+            trayRim.position.y = 0.54;
+
+            // Tray Vertical Spokes
+            for (let i = 0; i < 10; i++) {
+                const ang = (i / 10) * Math.PI * 2;
+                const spoke = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.11, 6), trayMat);
+                spoke.position.set(Math.cos(ang) * 0.23, 0.49, Math.sin(ang) * 0.23);
+                basketGroup.add(spoke);
+            }
+
+            // Top Yellow Band
+            const topBand = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.11, 20, 1, true), bandMat);
+            topBand.material.side = THREE.DoubleSide;
+            topBand.position.y = 0.94;
+            const topCap = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.015, 8, 22), bandMat);
+            topCap.rotation.x = Math.PI / 2;
+            topCap.position.y = 0.99;
+
+            // Hanging Chains (animated when hit)
+            basketChainsGroup = new THREE.Group();
+            basketChainsGroup.position.y = 0.89;
+            for (let i = 0; i < 12; i++) {
+                const ang = (i / 12) * Math.PI * 2;
+                const rTop = 0.19;
+                const rMid = 0.09;
+                const chain = new THREE.Mesh(new THREE.CylinderGeometry(0.007, 0.007, 0.37, 6), chainMat);
+                chain.position.set(Math.cos(ang) * ((rTop + rMid) * 0.5), -0.18, Math.sin(ang) * ((rTop + rMid) * 0.5));
+                chain.rotation.z = Math.cos(ang) * 0.24;
+                chain.rotation.x = -Math.sin(ang) * 0.24;
+                basketChainsGroup.add(chain);
+            }
+
+            basketGroup.add(baseDisk, centerPole, trayBottom, trayRim, topBand, topCap, basketChainsGroup);
+            basketGroup.position.set(0, -0.82, -2.55);
+            interiorGroup.add(basketGroup);
+
+            // Target point inside the chains for scoring throws
+            basketTargetLocal.set(0, -0.12, -2.55);
+
+            // --- E. 3D SCOREBOARD DISPLAY BOX (PINK-TOPPED PURPLE BOX) ---
+            const scoreboardGroup = new THREE.Group();
+            const sbTex = createScoreboardTexture(0);
+
+            const purpleSideMat = new THREE.MeshStandardMaterial({ color: 0x7A3BB8, roughness: 0.45 });
+            const pinkTopMat = new THREE.MeshStandardMaterial({ color: 0xFF7AD9, roughness: 0.35 });
+            const frontFaceMat = new THREE.MeshStandardMaterial({ map: sbTex, roughness: 0.35 });
+
+            const scoreBoxMaterials = [
+                purpleSideMat, // +X
+                purpleSideMat, // -X
+                pinkTopMat,    // +Y (Pink Top)
+                purpleSideMat, // -Y
+                frontFaceMat,  // +Z (Front Score Readout)
+                purpleSideMat  // -Z
+            ];
+
+            const scoreBox = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.46, 0.34), scoreBoxMaterials);
+            scoreBox.position.y = 0.23;
+
+            // Pink Lid Accent
+            const pinkLid = new THREE.Mesh(new THREE.BoxGeometry(0.50, 0.06, 0.38), pinkTopMat);
+            pinkLid.position.y = 0.47;
+
+            scoreboardGroup.add(scoreBox, pinkLid);
+            scoreboardGroup.position.set(-0.46, -0.82, -1.62);
+            scoreboardGroup.rotation.y = 0.26;
+            interiorGroup.add(scoreboardGroup);
+
+            worldAnchor.add(interiorGroup);
+        }
+
+        // Build Glossy 3D Frisbee Disc
+        function buildFrisbee() {
+            frisbeeMesh = new THREE.Group();
+
+            const discMat = new THREE.MeshStandardMaterial({
+                color: 0xff3b9a,
+                roughness: 0.18,
+                metalness: 0.12
+            });
+            const rimMat = new THREE.MeshStandardMaterial({
+                color: 0xffffff,
+                roughness: 0.25,
+                metalness: 0.15
+            });
+
+            const topPlate = new THREE.Mesh(new THREE.CylinderGeometry(0.115, 0.132, 0.018, 28), discMat);
+            const outerRim = new THREE.Mesh(new THREE.TorusGeometry(0.125, 0.014, 12, 28), rimMat);
+            outerRim.rotation.x = Math.PI / 2;
+            outerRim.position.y = -0.004;
+
+            const centerStamp = new THREE.Mesh(
+                new THREE.CircleGeometry(0.062, 20),
+                new THREE.MeshBasicMaterial({ color: 0x74ed63 })
+            );
+            centerStamp.rotation.x = -Math.PI / 2;
+            centerStamp.position.y = 0.0105;
+
+            frisbeeMesh.add(topPlate, outerRim, centerStamp);
+            frisbeeMesh.visible = false;
+            worldAnchor.add(frisbeeMesh);
+        }
+
+        // ============================================================
+        // 6. CAMERA FEED, GYROSCOPE & ZNCC IMAGE TRACKING PIPELINE
+        // ============================================================
+        function showStatusToast(msg, durationMs = 3600) {
+            const toast = document.getElementById('status-toast');
+            if (!toast) return;
+            toast.textContent = msg;
+            toast.style.display = 'block';
+            clearTimeout(toast._hideTimer);
+            toast._hideTimer = setTimeout(() => {
+                toast.style.display = 'none';
+            }, durationMs);
+        }
+
         async function startCameraFeed() {
             const video = document.getElementById('camera-feed');
-            if (!video || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-                console.warn('Camera API unavailable; continuing with fallback viewport.');
-                return;
+            if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                showStatusToast('Camera unavailable in this browser. Tap the green frame to launch AR preview.', 4500);
+                return false;
             }
             try {
                 const stream = await navigator.mediaDevices.getUserMedia({
@@ -702,1126 +1352,248 @@
                     audio: false
                 });
                 video.srcObject = stream;
-                await video.play().catch(() => {});
+                await video.play();
+                cameraReady = true;
+                return true;
             } catch (err) {
-                console.warn('Rear camera access failed, trying default camera:', err);
+                console.warn('Camera access error:', err);
+                showStatusToast('Camera access declined or unavailable. Tap the green frame to enter AR view.', 4500);
+                return false;
+            }
+        }
+
+        function initOrientationTracking() {
+            const onOrientation = (e) => {
+                if (e.alpha !== null || e.beta !== null || e.gamma !== null) {
+                    hasDeviceOrientation = true;
+                    window.removeEventListener('deviceorientation', onOrientation);
+                }
+            };
+            window.addEventListener('deviceorientation', onOrientation);
+
+            if (typeof THREE.DeviceOrientationControls === 'function') {
                 try {
-                    const fallbackStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
-                    video.srcObject = fallbackStream;
-                    await video.play().catch(() => {});
-                } catch (err2) {
-                    console.warn('Camera unavailable:', err2);
+                    deviceControls = new THREE.DeviceOrientationControls(camera);
+                    deviceControls.connect();
+                } catch (err) {
+                    console.warn('DeviceOrientationControls init skipped:', err);
                 }
             }
         }
 
-        // ============================================================
-        // 3. THREE.JS & UNITY-STYLE XR ORIGIN INITIALIZATION
-        // ============================================================
-        function initThreeJS() {
-            if (renderer) return;
-            const container = document.getElementById('three-container');
-
-            scene = new THREE.Scene();
-
-            // Tighter near/far planes maximize mobile WebGL depth-buffer precision for the occluder box
-            camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.04, 25);
-
-            // Unity-Style XR Origin Hierarchy: XR Origin -> Camera Offset -> Camera
-            xrOrigin = new THREE.Group();
-            xrOrigin.name = 'XR-Origin';
-            cameraOffset = new THREE.Group();
-            cameraOffset.name = 'Camera-Offset';
-            cameraOffset.position.set(0, 0, INITIAL_ANCHOR_DIST);
-            cameraOffset.add(camera);
-            xrOrigin.add(cameraOffset);
-            scene.add(xrOrigin);
-
-            // Trackables Root anchored permanently at world origin (0, 0, 0)
-            trackablesRoot = new THREE.Group();
-            trackablesRoot.name = 'Trackables';
-            scene.add(trackablesRoot);
-
-            renderer = new THREE.WebGLRenderer({
-                antialias: true,
-                alpha: true,
-                powerPreference: 'high-performance',
-                precision: 'highp'
-            });
-            renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 3));
-            renderer.setSize(window.innerWidth, window.innerHeight);
-            renderer.outputEncoding = THREE.sRGBEncoding;
-            renderer.toneMapping = THREE.ACESFilmicToneMapping;
-            renderer.toneMappingExposure = 1.08;
-            renderer.shadowMap.enabled = true;
-            renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-            renderer.sortObjects = true;
-            renderer.domElement.style.display = 'block';
-            renderer.domElement.style.width = '100%';
-            renderer.domElement.style.height = '100%';
-            container.appendChild(renderer.domElement);
-
-            // Lighting matching the reference 3D park renders (dappled sun + sky bounce)
-            const hemiLight = new THREE.HemisphereLight(0xd9f1ff, 0x3b4d23, 0.78);
-            scene.add(hemiLight);
-
-            const sunLight = new THREE.DirectionalLight(0xfff4e0, 1.35);
-            sunLight.position.set(0.55, 1.25, 0.65);
-            sunLight.castShadow = true;
-            sunLight.shadow.mapSize.width = 2048;
-            sunLight.shadow.mapSize.height = 2048;
-            sunLight.shadow.camera.near = 0.2;
-            sunLight.shadow.camera.far = 3.5;
-            const d = 0.58;
-            sunLight.shadow.camera.left = -d;
-            sunLight.shadow.camera.right = d;
-            sunLight.shadow.camera.top = d;
-            sunLight.shadow.camera.bottom = -d;
-            sunLight.shadow.bias = -0.0005;
-            sunLight.shadow.normalBias = 0.008;
-            scene.add(sunLight);
-
-            const rimFill = new THREE.DirectionalLight(0x9ecaff, 0.35);
-            rimFill.position.set(-0.6, 0.4, -0.5);
-            scene.add(rimFill);
-
-            // Mobile Visual-Inertial Orientation Controls
-            if (typeof THREE.DeviceOrientationControls !== 'undefined') {
-                try {
-                    controls = new THREE.DeviceOrientationControls(camera);
-                } catch (e) {
-                    console.warn('DeviceOrientationControls fallback active:', e);
-                }
-            }
-
-            // Build High-Detail 3D Park Portal Template & Frisbee
-            targetTemplateMesh = buildTargetTemplate();
-            frisbeeMesh = buildFrisbeeMesh();
-            frisbeeMesh.visible = false;
-            scene.add(frisbeeMesh);
-
-            window.addEventListener('resize', () => {
-                if (!camera || !renderer) return;
-                camera.aspect = window.innerWidth / window.innerHeight;
-                camera.updateProjectionMatrix();
-                renderer.setSize(window.innerWidth, window.innerHeight);
-            });
-        }
-
-        // ============================================================
-        // 4. HIGH-DETAIL 3D PARK ENVIRONMENT, CAVITY & OCCLUDER BOX
-        // ============================================================
-        function createGrassTexture() {
-            const c = document.createElement('canvas');
-            c.width = 512;
-            c.height = 512;
-            const ctx = c.getContext('2d');
-
-            ctx.fillStyle = '#5da434';
-            ctx.fillRect(0, 0, 512, 512);
-
-            // Mottled sunlit + shaded grass clusters matching reference renders
-            const palette = ['#447d23', '#52932b', '#6cb83d', '#86cc50', '#a7de72', '#35661a'];
-            for (let i = 0; i < 6500; i++) {
-                ctx.fillStyle = palette[(Math.random() * palette.length) | 0];
-                const x = Math.random() * 512;
-                const y = Math.random() * 512;
-                const r = 1.5 + Math.random() * 4.5;
-                ctx.beginPath();
-                ctx.arc(x, y, r, 0, Math.PI * 2);
-                ctx.fill();
-            }
-
-            // Crisp pale outer border trim seen along the diorama edge in reference renders
-            ctx.strokeStyle = '#d7e6c9';
-            ctx.lineWidth = 10;
-            ctx.strokeRect(5, 5, 502, 502);
-
-            const tex = new THREE.CanvasTexture(c);
-            tex.encoding = THREE.sRGBEncoding;
-            tex.anisotropy = 8;
-            return tex;
-        }
-
-        function createBarkTexture() {
-            const c = document.createElement('canvas');
-            c.width = 256;
-            c.height = 256;
-            const ctx = c.getContext('2d');
-            ctx.fillStyle = '#475c24';
-            ctx.fillRect(0, 0, 256, 256);
-
-            for (let i = 0; i < 320; i++) {
-                ctx.fillStyle = i % 2 === 0 ? 'rgba(96, 126, 44, 0.35)' : 'rgba(38, 52, 18, 0.35)';
-                ctx.fillRect(Math.random() * 256, Math.random() * 256, 4 + Math.random() * 8, 22 + Math.random() * 45);
-            }
-
-            const tex = new THREE.CanvasTexture(c);
-            tex.encoding = THREE.sRGBEncoding;
-            tex.wrapS = THREE.RepeatWrapping;
-            tex.wrapT = THREE.RepeatWrapping;
-            return tex;
-        }
-
-        function updateBlockScoreboard(points) {
-            if (!scoreCtx || !scoreCanvas) return;
-            const ctx = scoreCtx;
-            const w = scoreCanvas.width;
-            const h = scoreCanvas.height;
-
-            // Rich plum/purple front face matching reference block
-            const grad = ctx.createLinearGradient(0, 0, 0, h);
-            grad.addColorStop(0, '#72235c');
-            grad.addColorStop(1, '#4f1540');
-            ctx.fillStyle = grad;
-            ctx.fillRect(0, 0, w, h);
-
-            // Subtle crisp border accent
-            ctx.strokeStyle = '#f9b8df';
-            ctx.lineWidth = 8;
-            ctx.strokeRect(10, 10, w - 20, h - 20);
-
-            // Score Label & Numeric Readout (Starts at "0")
-            ctx.textAlign = 'center';
-            ctx.textBaseline = 'middle';
-            ctx.fillStyle = '#ffd5ef';
-            ctx.font = 'bold 46px Arial, sans-serif';
-            ctx.fillText('POINTS', w / 2, h * 0.28);
-
-            ctx.fillStyle = '#ffffff';
-            ctx.font = 'bold 124px Arial, sans-serif';
-            ctx.fillText(String(points), w / 2, h * 0.68);
-
-            if (scoreTexture) scoreTexture.needsUpdate = true;
-        }
-
-        function buildTargetTemplate() {
-            const root = new THREE.Group();
-            root.name = 'target-portal-root';
-
-            // Pivot centered at the exact geometric middle of the front opening (z = 0)
-            const pivot = new THREE.Group();
-            pivot.name = 'portal-center-pivot';
-            root.add(pivot);
-
-            const W = DIORAMA_WIDTH_M;
-            const D = DIORAMA_DEPTH_M;
-            const H = CAVITY_HEIGHT_M;
-            const halfW = W / 2;
-            const halfH = H / 2;
-
-            // --------------------------------------------------------
-            // A. INVISIBLE DEPTH-OCCLUDER SHELL (renderOrder = 0)
-            // Strictly separated 8mm outside the cavity walls to prevent Z-fighting / pixelation
-            // --------------------------------------------------------
-            const occluderMat = new THREE.MeshBasicMaterial({
-                colorWrite: false,
-                depthWrite: true,
-                depthTest: true,
-                side: THREE.FrontSide,
-                polygonOffset: true,
-                polygonOffsetFactor: 1,
-                polygonOffsetUnits: 1
-            });
-
-            const occluderGroup = new THREE.Group();
-            occluderGroup.name = 'occluder-box';
-            const pad = 0.008; // 8mm separation eliminates coplanar Z-fighting
-            const oW = W + pad * 2;
-            const oH = H + pad * 2;
-            const oD = D + pad;
-
-            // Outer 5-sided sleeve behind the front portal plane (open at z = 0)
-            const backOcc = new THREE.Mesh(new THREE.PlaneGeometry(oW, oH), occluderMat);
-            backOcc.position.set(0, 0, -oD);
-            backOcc.rotation.y = Math.PI;
-            occluderGroup.add(backOcc);
-
-            const leftOcc = new THREE.Mesh(new THREE.PlaneGeometry(oD, oH), occluderMat);
-            leftOcc.position.set(-oW / 2, 0, -oD / 2);
-            leftOcc.rotation.y = -Math.PI / 2;
-            occluderGroup.add(leftOcc);
-
-            const rightOcc = new THREE.Mesh(new THREE.PlaneGeometry(oD, oH), occluderMat);
-            rightOcc.position.set(oW / 2, 0, -oD / 2);
-            rightOcc.rotation.y = Math.PI / 2;
-            occluderGroup.add(rightOcc);
-
-            const topOcc = new THREE.Mesh(new THREE.PlaneGeometry(oW, oD), occluderMat);
-            topOcc.position.set(0, oH / 2, -oD / 2);
-            topOcc.rotation.x = -Math.PI / 2;
-            occluderGroup.add(topOcc);
-
-            const bottomOcc = new THREE.Mesh(new THREE.PlaneGeometry(oW, oD), occluderMat);
-            bottomOcc.position.set(0, -oH / 2, -oD / 2);
-            bottomOcc.rotation.x = Math.PI / 2;
-            occluderGroup.add(bottomOcc);
-
-            // Front perimeter seal strips around the portal opening so side/top views stay cleanly masked
-            const collar = 0.14;
-            const topSeal = new THREE.Mesh(new THREE.PlaneGeometry(W + collar * 2, collar), occluderMat);
-            topSeal.position.set(0, halfH + collar / 2, 0.0005);
-            occluderGroup.add(topSeal);
-
-            const botSeal = new THREE.Mesh(new THREE.PlaneGeometry(W + collar * 2, collar), occluderMat);
-            botSeal.position.set(0, -(halfH + collar / 2), 0.0005);
-            occluderGroup.add(botSeal);
-
-            const leftSeal = new THREE.Mesh(new THREE.PlaneGeometry(collar, H), occluderMat);
-            leftSeal.position.set(-(halfW + collar / 2), 0, 0.0005);
-            occluderGroup.add(leftSeal);
-
-            const rightSeal = new THREE.Mesh(new THREE.PlaneGeometry(collar, H), occluderMat);
-            rightSeal.position.set(halfW + collar / 2, 0, 0.0005);
-            occluderGroup.add(rightSeal);
-
-            occluderGroup.traverse(obj => {
-                if (obj.isMesh) {
-                    obj.renderOrder = 0;
-                    obj.frustumCulled = false;
-                }
-            });
-            pivot.add(occluderGroup);
-
-            // --------------------------------------------------------
-            // B. LIGHT-BLUE RECESSED PORTAL CAVITY (renderOrder = 1)
-            // --------------------------------------------------------
-            const cavityMat = new THREE.MeshStandardMaterial({
-                color: 0x99d6f7,
-                roughness: 0.92,
-                metalness: 0.0,
-                side: THREE.FrontSide
-            });
-
-            const cavityGroup = new THREE.Group();
-            cavityGroup.name = 'light-blue-cavity';
-
-            const backWall = new THREE.Mesh(new THREE.PlaneGeometry(W, H), cavityMat);
-            backWall.position.set(0, 0, -D);
-            cavityGroup.add(backWall);
-
-            const leftWall = new THREE.Mesh(new THREE.PlaneGeometry(D, H), cavityMat);
-            leftWall.position.set(-halfW, 0, -D / 2);
-            leftWall.rotation.y = Math.PI / 2;
-            cavityGroup.add(leftWall);
-
-            const rightWall = new THREE.Mesh(new THREE.PlaneGeometry(D, H), cavityMat);
-            rightWall.position.set(halfW, 0, -D / 2);
-            rightWall.rotation.y = -Math.PI / 2;
-            cavityGroup.add(rightWall);
-
-            const ceilingWall = new THREE.Mesh(new THREE.PlaneGeometry(W, D), cavityMat);
-            ceilingWall.position.set(0, halfH, -D / 2);
-            ceilingWall.rotation.x = Math.PI / 2;
-            cavityGroup.add(ceilingWall);
-
-            const floorCavity = new THREE.Mesh(new THREE.PlaneGeometry(W, D), cavityMat);
-            floorCavity.position.set(0, -halfH, -D / 2);
-            floorCavity.rotation.x = -Math.PI / 2;
-            cavityGroup.add(floorCavity);
-
-            cavityGroup.traverse(obj => {
-                if (obj.isMesh) {
-                    obj.receiveShadow = true;
-                    obj.renderOrder = 1;
-                    obj.frustumCulled = false;
-                }
-            });
-            pivot.add(cavityGroup);
-
-            // --------------------------------------------------------
-            // C. HIGH-DETAIL 3D PARK DIORAMA (renderOrder = 2)
-            // Matched to frontview, backview, topview & 45-degree reference renders
-            // --------------------------------------------------------
-            const parkGroup = new THREE.Group();
-            parkGroup.name = 'park-environment';
-            const floorY = -halfH + 0.012;
-            parkGroup.position.set(0, floorY, -D / 2);
-            pivot.add(parkGroup);
-
-            // 1. Lush Mottled Grass Base
-            const grassTex = createGrassTexture();
-            const baseGeo = new THREE.BoxGeometry(W - 0.004, 0.007, D - 0.004);
-            const baseMat = new THREE.MeshStandardMaterial({
-                map: grassTex,
-                roughness: 0.92,
-                metalness: 0.0
-            });
-            const grassBase = new THREE.Mesh(baseGeo, baseMat);
-            grassBase.position.y = -0.0035;
-            grassBase.receiveShadow = true;
-            parkGroup.add(grassBase);
-
-            // 2. Curved U-Shaped Off-White Concrete Walkway
-            const pathCurve = new THREE.CatmullRomCurve3([
-                new THREE.Vector3(W * 0.48, 0.001, -D * 0.04),
-                new THREE.Vector3(W * 0.34, 0.001, D * 0.14),
-                new THREE.Vector3(W * 0.12, 0.001, D * 0.25),
-                new THREE.Vector3(-W * 0.14, 0.001, D * 0.24),
-                new THREE.Vector3(-W * 0.34, 0.001, D * 0.14),
-                new THREE.Vector3(-W * 0.44, 0.001, D * 0.02)
-            ]);
-            const pathSamples = pathCurve.getPoints(36);
-            const pathHalfW = 0.0155;
-            const leftPts = [];
-            const rightPts = [];
-            for (let i = 0; i < pathSamples.length; i++) {
-                const p = pathSamples[i];
-                const prev = pathSamples[Math.max(0, i - 1)];
-                const next = pathSamples[Math.min(pathSamples.length - 1, i + 1)];
-                const tx = next.x - prev.x;
-                const tz = next.z - prev.z;
-                const len = Math.hypot(tx, tz) || 1;
-                const nx = -tz / len;
-                const nz = tx / len;
-                leftPts.push(new THREE.Vector2(p.x + nx * pathHalfW, -(p.z + nz * pathHalfW)));
-                rightPts.push(new THREE.Vector2(p.x - nx * pathHalfW, -(p.z - nz * pathHalfW)));
-            }
-            const pathShape = new THREE.Shape();
-            pathShape.moveTo(leftPts[0].x, leftPts[0].y);
-            for (let i = 1; i < leftPts.length; i++) pathShape.lineTo(leftPts[i].x, leftPts[i].y);
-            for (let i = rightPts.length - 1; i >= 0; i--) pathShape.lineTo(rightPts[i].x, rightPts[i].y);
-            pathShape.closePath();
-
-            const pathGeo = new THREE.ExtrudeGeometry(pathShape, {
-                depth: 0.0022,
-                bevelEnabled: true,
-                bevelThickness: 0.0005,
-                bevelSize: 0.0005,
-                bevelSegments: 2
-            });
-            pathGeo.rotateX(-Math.PI / 2);
-            const pathMat = new THREE.MeshStandardMaterial({
-                color: 0xebe9de,
-                roughness: 0.85,
-                metalness: 0.02
-            });
-            const pathMesh = new THREE.Mesh(pathGeo, pathMat);
-            pathMesh.position.y = 0.0004;
-            pathMesh.receiveShadow = true;
-            parkGroup.add(pathMesh);
-
-            // 3. Instanced Fluffy 3D Grass Tufts (~850 blades routed around walkway)
-            const tuftCount = 850;
-            const tuftGeo = new THREE.ConeGeometry(0.0024, 0.0075, 4);
-            tuftGeo.translate(0, 0.0037, 0);
-            const tuftMat = new THREE.MeshStandardMaterial({ roughness: 0.88, metalness: 0.0 });
-            const grassTufts = new THREE.InstancedMesh(tuftGeo, tuftMat, tuftCount);
-            const dummy = new THREE.Object3D();
-            const cColor = new THREE.Color();
-            const grassColors = [0x4c8a27, 0x62aa35, 0x7bc247, 0x97d65f, 0x3b711c];
-            let placedTufts = 0;
-            let attempts = 0;
-            while (placedTufts < tuftCount && attempts < tuftCount * 4) {
-                attempts++;
-                const gx = (Math.random() - 0.5) * (W - 0.012);
-                const gz = (Math.random() - 0.5) * (D - 0.012);
-                // Keep walkway clear of tall grass blades
-                let nearPath = false;
-                for (let s = 0; s < pathSamples.length; s += 3) {
-                    if (Math.hypot(gx - pathSamples[s].x, gz - pathSamples[s].z) < pathHalfW + 0.004) {
-                        nearPath = true;
-                        break;
-                    }
-                }
-                if (nearPath) continue;
-                dummy.position.set(gx, 0.0, gz);
-                dummy.rotation.set((Math.random() - 0.5) * 0.35, Math.random() * Math.PI * 2, (Math.random() - 0.5) * 0.35);
-                dummy.scale.set(0.8 + Math.random() * 0.6, 0.7 + Math.random() * 0.85, 0.8 + Math.random() * 0.6);
-                dummy.updateMatrix();
-                grassTufts.setMatrixAt(placedTufts, dummy.matrix);
-                cColor.setHex(grassColors[(Math.random() * grassColors.length) | 0]);
-                grassTufts.setColorAt(placedTufts, cColor);
-                placedTufts++;
-            }
-            grassTufts.count = placedTufts;
-            grassTufts.instanceMatrix.needsUpdate = true;
-            if (grassTufts.instanceColor) grassTufts.instanceColor.needsUpdate = true;
-            grassTufts.receiveShadow = true;
-            parkGroup.add(grassTufts);
-
-            // 4. Front-Left Pink-Topped Purple Scoreboard Block (starts at "0")
-            scoreCanvas = document.createElement('canvas');
-            scoreCanvas.width = 512;
-            scoreCanvas.height = 256;
-            scoreCtx = scoreCanvas.getContext('2d');
-            scoreTexture = new THREE.CanvasTexture(scoreCanvas);
-            scoreTexture.encoding = THREE.sRGBEncoding;
-            scoreTexture.anisotropy = 8;
-            updateBlockScoreboard(score);
-
-            const blockW = 0.072;
-            const blockH = 0.032;
-            const blockD = 0.018;
-            const purpleSideMat = new THREE.MeshStandardMaterial({ color: 0x651c52, roughness: 0.55 });
-            const pinkTopMat = new THREE.MeshStandardMaterial({ color: 0xf7b2dc, roughness: 0.45 });
-            const scoreFrontMat = new THREE.MeshStandardMaterial({ map: scoreTexture, roughness: 0.4 });
-            const blockMats = [
-                purpleSideMat, // +x
-                purpleSideMat, // -x
-                pinkTopMat,    // +y (signature pink top)
-                purpleSideMat, // -y
-                scoreFrontMat, // +z (front face points scoreboard)
-                purpleSideMat  // -z
-            ];
-            const scoreBlock = new THREE.Mesh(new THREE.BoxGeometry(blockW, blockH, blockD), blockMats);
-            scoreBlock.name = 'scoreboard-block';
-            scoreBlock.position.set(-W * 0.31, -0.002, D * 0.475);
-            scoreBlock.castShadow = true;
-            scoreBlock.receiveShadow = true;
-            parkGroup.add(scoreBlock);
-
-            // 5. Dark Mahogany Modern Street Lamp (Inner-Right Walkway Curve)
-            const lampGroup = new THREE.Group();
-            lampGroup.name = 'street-lamp';
-            lampGroup.position.set(W * 0.165, 0, D * 0.19);
-            lampGroup.rotation.y = -0.55;
-            const lampMat = new THREE.MeshStandardMaterial({ color: 0x3b0e08, roughness: 0.52, metalness: 0.25 });
-
-            const lampFoot = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.005, 0.012), lampMat);
-            lampFoot.position.y = 0.0025;
-            lampGroup.add(lampFoot);
-
-            const lampPost = new THREE.Mesh(new THREE.BoxGeometry(0.0072, 0.094, 0.0072), lampMat);
-            lampPost.position.y = 0.047;
-            lampPost.castShadow = true;
-            lampGroup.add(lampPost);
-
-            const lampHead = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.0085, 0.024), lampMat);
-            lampHead.position.set(0, 0.093, 0.007);
-            lampHead.castShadow = true;
-            lampGroup.add(lampHead);
-
-            const sensorNub = new THREE.Mesh(new THREE.BoxGeometry(0.0045, 0.004, 0.0045), lampMat);
-            sensorNub.position.set(0, 0.099, 0.003);
-            lampGroup.add(sensorNub);
-
-            const lampLens = new THREE.Mesh(
-                new THREE.PlaneGeometry(0.011, 0.015),
-                new THREE.MeshBasicMaterial({ color: 0xfff0c2 })
-            );
-            lampLens.rotation.x = Math.PI / 2;
-            lampLens.position.set(0, 0.0884, 0.008);
-            lampGroup.add(lampLens);
-            parkGroup.add(lampGroup);
-
-            // 6. Olive-Green Ribbed Trash Can (Beside Street Lamp)
-            const binGroup = new THREE.Group();
-            binGroup.name = 'trash-can';
-            binGroup.position.set(W * 0.115, 0, D * 0.145);
-            const binMat = new THREE.MeshStandardMaterial({ color: 0x456322, roughness: 0.62, metalness: 0.12 });
-            const binInnerMat = new THREE.MeshStandardMaterial({ color: 0x1e2b10, roughness: 0.9 });
-
-            const binBody = new THREE.Mesh(new THREE.CylinderGeometry(0.0075, 0.0066, 0.019, 18), binMat);
-            binBody.position.y = 0.0095;
-            binBody.castShadow = true;
-            binGroup.add(binBody);
-
-            const binRim = new THREE.Mesh(new THREE.TorusGeometry(0.0075, 0.001, 8, 18), binMat);
-            binRim.rotation.x = Math.PI / 2;
-            binRim.position.y = 0.019;
-            binGroup.add(binRim);
-
-            const binBand = new THREE.Mesh(new THREE.TorusGeometry(0.0072, 0.0007, 6, 18), binMat);
-            binBand.rotation.x = Math.PI / 2;
-            binBand.position.y = 0.011;
-            binGroup.add(binBand);
-
-            const binHole = new THREE.Mesh(new THREE.CircleGeometry(0.0066, 16), binInnerMat);
-            binHole.rotation.x = -Math.PI / 2;
-            binHole.position.y = 0.0192;
-            binGroup.add(binHole);
-            parkGroup.add(binGroup);
-
-            // 7. Purple-Topped Disc Golf Basket (Center-Left Clearing)
-            const basketGroup = new THREE.Group();
-            basketGroup.name = 'disc-golf-basket';
-            basketGroup.position.set(-W * 0.075, 0, D * 0.015);
-
-            const poleMat = new THREE.MeshStandardMaterial({ color: 0x353942, roughness: 0.4, metalness: 0.7 });
-            const wireMat = new THREE.MeshStandardMaterial({ color: 0xc2c8d2, roughness: 0.35, metalness: 0.75 });
-            const purpleCapMat = new THREE.MeshStandardMaterial({ color: 0x6f57d8, roughness: 0.38, metalness: 0.25 });
-
-            // Base & Center Pole
-            const bBase = new THREE.Mesh(new THREE.CylinderGeometry(0.0065, 0.0075, 0.0022, 16), poleMat);
-            bBase.position.y = 0.0011;
-            basketGroup.add(bBase);
-
-            const bPole = new THREE.Mesh(new THREE.CylinderGeometry(0.0013, 0.0013, 0.044, 12), poleMat);
-            bPole.position.y = 0.022;
-            bPole.castShadow = true;
-            basketGroup.add(bPole);
-
-            // Lower Catching Basket Tray & Radial Wire Ribs
-            const trayTopRing = new THREE.Mesh(new THREE.TorusGeometry(0.0105, 0.0007, 8, 20), poleMat);
-            trayTopRing.rotation.x = Math.PI / 2;
-            trayTopRing.position.y = 0.0235;
-            basketGroup.add(trayTopRing);
-
-            const trayBotRing = new THREE.Mesh(new THREE.TorusGeometry(0.0078, 0.0006, 8, 20), poleMat);
-            trayBotRing.rotation.x = Math.PI / 2;
-            trayBotRing.position.y = 0.0175;
-            basketGroup.add(trayBotRing);
-
-            for (let r = 0; r < 10; r++) {
-                const ang = (r / 10) * Math.PI * 2;
-                const rib = new THREE.Mesh(new THREE.CylinderGeometry(0.0004, 0.0004, 0.0068, 6), wireMat);
-                rib.position.set(Math.cos(ang) * 0.009, 0.0205, Math.sin(ang) * 0.009);
-                rib.rotation.z = Math.cos(ang) * 0.32;
-                rib.rotation.x = -Math.sin(ang) * 0.32;
-                basketGroup.add(rib);
-            }
-
-            // Purple Top Band / Cap
-            const topBand = new THREE.Mesh(new THREE.CylinderGeometry(0.0105, 0.0105, 0.0036, 22), purpleCapMat);
-            topBand.position.y = 0.0425;
-            topBand.castShadow = true;
-            basketGroup.add(topBand);
-
-            // Hanging Chains Group (rattles when the frisbee enters)
-            const chainsGroup = new THREE.Group();
-            chainsGroup.name = 'basket-chains';
-            chainsGroup.position.y = 0.041;
-            const chainCount = 18;
-            for (let i = 0; i < chainCount; i++) {
-                const isInner = i >= 12;
-                const idx = isInner ? i - 12 : i;
-                const total = isInner ? 6 : 12;
-                const ang = (idx / total) * Math.PI * 2;
-                const topR = isInner ? 0.0052 : 0.0092;
-                const midR = isInner ? 0.0024 : 0.0056;
-                const botR = 0.0022;
-                const chainCurve = new THREE.CatmullRomCurve3([
-                    new THREE.Vector3(Math.cos(ang) * topR, 0, Math.sin(ang) * topR),
-                    new THREE.Vector3(Math.cos(ang) * midR, -0.0105, Math.sin(ang) * midR),
-                    new THREE.Vector3(Math.cos(ang) * botR, -0.0195, Math.sin(ang) * botR)
-                ]);
-                const chainGeo = new THREE.TubeGeometry(chainCurve, 8, 0.00038, 5, false);
-                const chainMesh = new THREE.Mesh(chainGeo, wireMat);
-                chainsGroup.add(chainMesh);
-            }
-            basketGroup.add(chainsGroup);
-            parkGroup.add(basketGroup);
-
-            // 8. Three Organic Mossy-Green Trees with 1,800+ Pointed Dusty-Rose / Espresso-Bronze Leaves
-            const barkTex = createBarkTexture();
-            const barkMat = new THREE.MeshStandardMaterial({
-                map: barkTex,
-                color: 0x5c7730,
-                roughness: 0.88,
-                metalness: 0.0
-            });
-
-            function addTaperedLimb(points, rStart, rEnd) {
-                const curve = new THREE.CatmullRomCurve3(points);
-                const segs = 14;
-                const radialSegs = 9;
-                const geom = new THREE.TubeGeometry(curve, segs, 1, radialSegs, false);
-                const pos = geom.attributes.position;
-                const frames = curve.computeFrenetFrames(segs, false);
-                const pVec = new THREE.Vector3();
-                const center = new THREE.Vector3();
-
-                for (let i = 0; i <= segs; i++) {
-                    const t = i / segs;
-                    curve.getPointAt(t, center);
-                    // Root flare near t = 0 + smooth taper along limb
-                    const flare = (t < 0.15) ? (1 + 0.35 * Math.pow(1 - t / 0.15, 2)) : 1.0;
-                    const rad = THREE.MathUtils.lerp(rStart, rEnd, t) * flare;
-                    for (let j = 0; j <= radialSegs; j++) {
-                        const idx = i * (radialSegs + 1) + j;
-                        pVec.fromBufferAttribute(pos, idx).sub(center).multiplyScalar(rad).add(center);
-                        pos.setXYZ(idx, pVec.x, pVec.y, pVec.z);
-                    }
-                }
-                geom.computeVertexNormals();
-                const mesh = new THREE.Mesh(geom, barkMat);
-                mesh.castShadow = true;
-                mesh.receiveShadow = true;
-                parkGroup.add(mesh);
-            }
-
-            // Tree 1: Tall Hero Back-Left Tree
-            addTaperedLimb([
-                new THREE.Vector3(-0.042, 0.0, -0.072),
-                new THREE.Vector3(-0.044, 0.075, -0.074),
-                new THREE.Vector3(-0.047, 0.165, -0.078),
-                new THREE.Vector3(-0.036, 0.232, -0.072)
-            ], 0.0125, 0.0042);
-            // Hero secondary upper fork
-            addTaperedLimb([
-                new THREE.Vector3(-0.046, 0.145, -0.076),
-                new THREE.Vector3(-0.015, 0.182, -0.068),
-                new THREE.Vector3(0.005, 0.222, -0.062)
-            ], 0.0068, 0.0032);
-            // Hero mid reaching branch (towards front-left)
-            addTaperedLimb([
-                new THREE.Vector3(-0.044, 0.095, -0.074),
-                new THREE.Vector3(-0.056, 0.118, -0.032),
-                new THREE.Vector3(-0.052, 0.142, 0.008)
-            ], 0.0062, 0.0028);
-
-            // Tree 2: Medium Back-Center Tree
-            addTaperedLimb([
-                new THREE.Vector3(0.008, 0.0, -0.056),
-                new THREE.Vector3(0.006, 0.055, -0.052),
-                new THREE.Vector3(0.010, 0.115, -0.048),
-                new THREE.Vector3(0.018, 0.156, -0.044)
-            ], 0.0105, 0.0036);
-            // Medium right branch
-            addTaperedLimb([
-                new THREE.Vector3(0.008, 0.075, -0.050),
-                new THREE.Vector3(0.038, 0.098, -0.038),
-                new THREE.Vector3(0.056, 0.126, -0.025)
-            ], 0.0054, 0.0024);
-            // Medium front-left branch
-            addTaperedLimb([
-                new THREE.Vector3(0.006, 0.068, -0.051),
-                new THREE.Vector3(-0.014, 0.088, -0.026),
-                new THREE.Vector3(-0.018, 0.108, -0.004)
-            ], 0.0048, 0.0022);
-
-            // Tree 3: Slender Back-Right Sapling
-            addTaperedLimb([
-                new THREE.Vector3(0.064, 0.0, -0.058),
-                new THREE.Vector3(0.065, 0.052, -0.056),
-                new THREE.Vector3(0.063, 0.104, -0.054)
-            ], 0.0038, 0.0016);
-            addTaperedLimb([
-                new THREE.Vector3(0.064, 0.056, -0.056),
-                new THREE.Vector3(0.078, 0.072, -0.044)
-            ], 0.0022, 0.0011);
-            addTaperedLimb([
-                new THREE.Vector3(0.064, 0.046, -0.056),
-                new THREE.Vector3(0.048, 0.064, -0.068)
-            ], 0.0020, 0.0010);
-
-            // Instanced Pointed-Leaf Canopies (1,820 diamond leaves)
-            const leafShape = new THREE.Shape();
-            leafShape.moveTo(0, 0);
-            leafShape.quadraticCurveTo(0.0032, 0.0035, 0, 0.0085);
-            leafShape.quadraticCurveTo(-0.0032, 0.0035, 0, 0);
-            const leafGeo = new THREE.ShapeGeometry(leafShape, 3);
-            const leafMat = new THREE.MeshStandardMaterial({
-                roughness: 0.72,
-                metalness: 0.05,
-                side: THREE.DoubleSide
-            });
-
-            const canopyClusters = [
-                // Hero top twin crowns
-                { cx: -0.036, cy: 0.236, cz: -0.072, rx: 0.036, ry: 0.032, rz: 0.034, count: 320 },
-                { cx: 0.006,  cy: 0.226, cz: -0.062, rx: 0.034, ry: 0.030, rz: 0.032, count: 290 },
-                // Hero mid-front canopy
-                { cx: -0.052, cy: 0.145, cz: 0.006,  rx: 0.033, ry: 0.028, rz: 0.030, count: 270 },
-                // Medium tree crowns
-                { cx: 0.018,  cy: 0.162, cz: -0.044, rx: 0.034, ry: 0.028, rz: 0.032, count: 280 },
-                { cx: 0.054,  cy: 0.132, cz: -0.024, rx: 0.032, ry: 0.027, rz: 0.029, count: 260 },
-                { cx: -0.018, cy: 0.112, cz: -0.002, rx: 0.023, ry: 0.020, rz: 0.022, count: 160 },
-                // Sapling foliage puffs
-                { cx: 0.063,  cy: 0.106, cz: -0.054, rx: 0.018, ry: 0.016, rz: 0.017, count: 120 },
-                { cx: 0.080,  cy: 0.075, cz: -0.043, rx: 0.011, ry: 0.010, rz: 0.011, count: 65 },
-                { cx: 0.047,  cy: 0.066, cz: -0.068, rx: 0.010, ry: 0.009, rz: 0.010, count: 55 }
-            ];
-
-            const totalLeaves = canopyClusters.reduce((acc, c) => acc + c.count, 0);
-            const leavesInstanced = new THREE.InstancedMesh(leafGeo, leafMat, totalLeaves);
-            const topHighlight = new THREE.Color(0xe6c3b8); // Dusty rose sunlit highlights
-            const midBronze = new THREE.Color(0x8e5d4e);    // Warm dusty bronze midtones
-            const deepShadow = new THREE.Color(0x3a201a);   // Deep espresso under-canopy
-            const leafColor = new THREE.Color();
-
-            let leafIdx = 0;
-            for (const cl of canopyClusters) {
-                for (let i = 0; i < cl.count; i++) {
-                    // Uniform spherical shell distribution with fluffy outer volume
-                    const u = Math.random();
-                    const v = Math.random();
-                    const theta = u * Math.PI * 2;
-                    const phi = Math.acos(2 * v - 1);
-                    const radFrac = 0.45 + Math.pow(Math.random(), 0.55) * 0.55;
-
-                    const lx = cl.cx + Math.sin(phi) * Math.cos(theta) * cl.rx * radFrac;
-                    const ly = cl.cy + Math.cos(phi) * cl.ry * radFrac;
-                    const lz = cl.cz + Math.sin(phi) * Math.sin(theta) * cl.rz * radFrac;
-
-                    dummy.position.set(lx, ly, lz);
-                    dummy.rotation.set(Math.random() * Math.PI * 2, Math.random() * Math.PI * 2, Math.random() * Math.PI * 2);
-                    const sc = 0.72 + Math.random() * 0.65;
-                    dummy.scale.set(sc, sc, sc);
-                    dummy.updateMatrix();
-                    leavesInstanced.setMatrixAt(leafIdx, dummy.matrix);
-
-                    // Shade vertically inside each cluster from espresso underside to dusty-rose crown
-                    const heightMix = THREE.MathUtils.clamp((Math.cos(phi) + 1) * 0.5 + (Math.random() - 0.5) * 0.25, 0, 1);
-                    if (heightMix < 0.5) {
-                        leafColor.lerpColors(deepShadow, midBronze, heightMix * 2);
-                    } else {
-                        leafColor.lerpColors(midBronze, topHighlight, (heightMix - 0.5) * 2);
-                    }
-                    leavesInstanced.setColorAt(leafIdx, leafColor);
-                    leafIdx++;
-                }
-            }
-            leavesInstanced.instanceMatrix.needsUpdate = true;
-            if (leavesInstanced.instanceColor) leavesInstanced.instanceColor.needsUpdate = true;
-            leavesInstanced.castShadow = true;
-            leavesInstanced.receiveShadow = true;
-            parkGroup.add(leavesInstanced);
-
-            // Enforce renderOrder = 2 & disable frustum culling on all park meshes
-            parkGroup.traverse(obj => {
-                if (obj.isMesh) {
-                    obj.renderOrder = 2;
-                    obj.frustumCulled = false;
-                }
-            });
-
-            return root;
-        }
-
-        // ============================================================
-        // 5. GLOSSY 3D FRISBEE MESH
-        // ============================================================
-        function buildFrisbeeMesh() {
-            const profile = [
-                new THREE.Vector2(0.0, 0.0065),
-                new THREE.Vector2(0.018, 0.0062),
-                new THREE.Vector2(0.032, 0.0046),
-                new THREE.Vector2(0.042, 0.0012),
-                new THREE.Vector2(0.043, -0.0038),
-                new THREE.Vector2(0.038, -0.0042),
-                new THREE.Vector2(0.035, 0.0018),
-                new THREE.Vector2(0.0, 0.0030)
-            ];
-            const geo = new THREE.LatheGeometry(profile, 32);
-            const mat = new THREE.MeshStandardMaterial({
-                color: 0xff5a87,
-                roughness: 0.22,
-                metalness: 0.15
-            });
-            const disc = new THREE.Mesh(geo, mat);
-            disc.name = 'frisbee-disc';
-            disc.castShadow = true;
-            disc.renderOrder = 3;
-            disc.frustumCulled = false;
-
-            // Glossy white inner flight ring
-            const ring = new THREE.Mesh(
-                new THREE.RingGeometry(0.022, 0.028, 28),
-                new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide })
-            );
-            ring.rotation.x = -Math.PI / 2;
-            ring.position.y = 0.0066;
-            ring.renderOrder = 3;
-            disc.add(ring);
-
-            return disc;
-        }
-
-        // ============================================================
-        // 6. VIEWPORT-MATCHED RETICLE DETECTOR & ZNCC IMAGE TRACKER
-        // ============================================================
-        function captureLuminanceFrame() {
+        // Extract current camera frame into grayscale buffer
+        function grabGrayscaleVideoFrame() {
             const video = document.getElementById('camera-feed');
-            if (!video || video.readyState < 2 || !video.videoWidth || !video.videoHeight) {
-                return null;
-            }
+            if (!cameraReady || !video || video.readyState < 2 || video.videoWidth === 0) return false;
+            if (video.currentTime === lastVideoTime) return false;
+            lastVideoTime = video.currentTime;
 
-            const vw = window.innerWidth || 1;
-            const vh = window.innerHeight || 1;
-            const vidW = video.videoWidth;
-            const vidH = video.videoHeight;
-
-            // Compute exact CSS object-fit: cover source crop matching the visible screen
-            const viewAspect = vw / vh;
-            const vidAspect = vidW / vidH;
-            let sx = 0, sy = 0, sw = vidW, sh = vidH;
-            if (vidAspect > viewAspect) {
-                sw = vidH * viewAspect;
-                sx = (vidW - sw) * 0.5;
-            } else {
-                sh = vidW / viewAspect;
-                sy = (vidH - sh) * 0.5;
+            trackerCtx.drawImage(video, 0, 0, TRACK_W, TRACK_H);
+            const imgData = trackerCtx.getImageData(0, 0, TRACK_W, TRACK_H).data;
+            for (let i = 0, p = 0; i < grayFrame.length; i++, p += 4) {
+                grayFrame[i] = 0.299 * imgData[p] + 0.587 * imgData[p + 1] + 0.114 * imgData[p + 2];
             }
-
-            let tw, th;
-            if (vw >= vh) {
-                tw = TRACK_MAX_DIM;
-                th = Math.max(48, Math.round(TRACK_MAX_DIM / viewAspect));
-            } else {
-                th = TRACK_MAX_DIM;
-                tw = Math.max(48, Math.round(TRACK_MAX_DIM * viewAspect));
-            }
-
-            if (trackCanvas.width !== tw || trackCanvas.height !== th) {
-                trackCanvas.width = tw;
-                trackCanvas.height = th;
-            }
-
-            trackCtx.drawImage(video, sx, sy, sw, sh, 0, 0, tw, th);
-            const imgData = trackCtx.getImageData(0, 0, tw, th).data;
-            const lum = new Uint8Array(tw * th);
-            for (let i = 0, p = 0; i < lum.length; i++, p += 4) {
-                lum[i] = (imgData[p] * 77 + imgData[p + 1] * 150 + imgData[p + 2] * 29) >> 8;
-            }
-            return { lum, w: tw, h: th, minDim: Math.min(tw, th), videoTime: video.currentTime };
+            return true;
         }
 
-        function sampleBilinear(lum, w, h, x, y) {
-            const x0 = x | 0;
-            const y0 = y | 0;
-            if (x0 < 0 || y0 < 0 || x0 >= w - 1 || y0 >= h - 1) return -1;
-            const fx = x - x0;
-            const fy = y - y0;
-            const idx = y0 * w + x0;
-            const v00 = lum[idx];
-            const v10 = lum[idx + 1];
-            const v01 = lum[idx + w];
-            const v11 = lum[idx + w + 1];
-            return (v00 * (1 - fx) + v10 * fx) * (1 - fy) + (v01 * (1 - fx) + v11 * fx) * fy;
-        }
+        // Convert video normalized coordinates (u, v) to viewport NDC accounting for object-fit: cover
+        function videoUVToScreenNDC(u, v) {
+            const video = document.getElementById('camera-feed');
+            const vw = (video && video.videoWidth) ? video.videoWidth : window.innerWidth;
+            const vh = (video && video.videoHeight) ? video.videoHeight : window.innerHeight;
+            const sw = window.innerWidth;
+            const sh = window.innerHeight;
 
-        function detectReticleInRegion(frame, centerNormX, centerNormY, halfWinNorm, expectedRadiusNorm) {
-            if (!frame) return null;
-            const { lum, w, h, minDim } = frame;
+            const videoAspect = vw / Math.max(vh, 1);
+            const screenAspect = sw / Math.max(sh, 1);
 
-            const minR = Math.max(6, Math.round(minDim * (expectedRadiusNorm > 0 ? expectedRadiusNorm * 0.55 : 0.055)));
-            const maxR = Math.min(Math.round(minDim * 0.34), Math.round(minDim * (expectedRadiusNorm > 0 ? expectedRadiusNorm * 1.55 : 0.28)));
-            const rStep = Math.max(2, Math.round((maxR - minR) / 5));
-
-            const cxPx = Math.round(centerNormX * w);
-            const cyPx = Math.round(centerNormY * h);
-            const hwPx = Math.round(halfWinNorm * w);
-            const hhPx = Math.round(halfWinNorm * h);
-
-            const xStart = Math.max(maxR + 2, cxPx - hwPx);
-            const xEnd = Math.min(w - maxR - 3, cxPx + hwPx);
-            const yStart = Math.max(maxR + 2, cyPx - hhPx);
-            const yEnd = Math.min(h - maxR - 3, cyPx + hhPx);
-            if (xEnd <= xStart || yEnd <= yStart) return null;
-
-            const ringDirs = [
-                [1, 0], [0.707, 0.707], [0, 1], [-0.707, 0.707],
-                [-1, 0], [-0.707, -0.707], [0, -1], [0.707, -0.707]
-            ];
-
-            let bestScore = 26; // Minimum contrast threshold
-            let bestX = -1, bestY = -1, bestR = 0;
-
-            for (let r = minR; r <= maxR; r += rStep) {
-                const outerR = Math.round(r * 1.38);
-                const innerR = Math.max(2, Math.round(r * 0.52));
-                const step = Math.max(2, Math.round(r * 0.28));
-
-                for (let y = yStart; y <= yEnd; y += step) {
-                    const rowOff = y * w;
-                    for (let x = xStart; x <= xEnd; x += step) {
-                        const centerL = lum[rowOff + x];
-                        if (centerL > 155) continue;
-
-                        let innerSum = centerL;
-                        let outerSum = 0;
-                        let brightCount = 0;
-
-                        for (let k = 0; k < 8; k++) {
-                            const dx = ringDirs[k][0];
-                            const dy = ringDirs[k][1];
-                            const ix = Math.round(x + dx * innerR);
-                            const iy = Math.round(y + dy * innerR);
-                            const ox = Math.round(x + dx * outerR);
-                            const oy = Math.round(y + dy * outerR);
-                            const iVal = lum[iy * w + ix];
-                            const oVal = lum[oy * w + ox];
-                            innerSum += iVal;
-                            outerSum += oVal;
-                            if (oVal > iVal + 20) brightCount++;
-                        }
-
-                        if (brightCount < 6) continue;
-                        const innerAvg = innerSum / 9;
-                        const outerAvg = outerSum / 8;
-                        const contrast = outerAvg - innerAvg;
-                        if (contrast < 28) continue;
-
-                        // Prefer candidates near search center and expected scale
-                        const distPenalty = Math.hypot((x - cxPx) / w, (y - cyPx) / h) * 18;
-                        const scalePenalty = expectedRadiusNorm > 0
-                            ? Math.abs((r / minDim) - expectedRadiusNorm) * 60
-                            : 0;
-                        const scoreVal = contrast - distPenalty - scalePenalty;
-
-                        if (scoreVal > bestScore) {
-                            bestScore = scoreVal;
-                            bestX = x;
-                            bestY = y;
-                            bestR = r;
-                        }
-                    }
-                }
+            let sx = u;
+            let sy = v;
+            if (videoAspect > screenAspect) {
+                const visibleRatio = screenAspect / videoAspect;
+                const cropX = (1 - visibleRatio) * 0.5;
+                sx = (u - cropX) / visibleRatio;
+            } else {
+                const visibleRatio = videoAspect / screenAspect;
+                const cropY = (1 - visibleRatio) * 0.5;
+                sy = (v - cropY) / visibleRatio;
             }
 
-            if (bestX < 0) return null;
-
-            // Sub-pixel dark-core centroid refinement inside circular mask
-            const refineR = Math.max(4, Math.round(bestR * 0.9));
-            let sumW = 0, sumX = 0, sumY = 0;
-            const refOuter = lum[Math.max(0, bestY - Math.round(bestR * 1.35)) * w + bestX];
-            const thresh = Math.min(180, refOuter - 18);
-
-            for (let dy = -refineR; dy <= refineR; dy++) {
-                const yy = bestY + dy;
-                if (yy < 1 || yy >= h - 1) continue;
-                for (let dx = -refineR; dx <= refineR; dx++) {
-                    if (dx * dx + dy * dy > refineR * refineR) continue;
-                    const xx = bestX + dx;
-                    if (xx < 1 || xx >= w - 1) continue;
-                    const v = lum[yy * w + xx];
-                    if (v < thresh) {
-                        const weight = thresh - v;
-                        sumW += weight;
-                        sumX += xx * weight;
-                        sumY += yy * weight;
-                    }
-                }
-            }
-
-            const finalX = sumW > 0 ? sumX / sumW : bestX;
-            const finalY = sumW > 0 ? sumY / sumW : bestY;
             return {
-                normX: finalX / w,
-                normY: finalY / h,
-                radiusNorm: bestR / minDim,
-                score: bestScore
+                ndcX: sx * 2 - 1,
+                ndcY: -(sy * 2 - 1)
             };
         }
 
-        function scanFullFrameForReticle(frame, expectedRadiusNorm) {
-            return detectReticleInRegion(frame, 0.5, 0.5, 0.45, expectedRadiusNorm);
+        // Convert screen NDC back to video normalized coordinates (u, v) for gyro prediction
+        function screenNDCToVideoUV(ndcX, ndcY) {
+            const video = document.getElementById('camera-feed');
+            const vw = (video && video.videoWidth) ? video.videoWidth : window.innerWidth;
+            const vh = (video && video.videoHeight) ? video.videoHeight : window.innerHeight;
+            const sw = window.innerWidth;
+            const sh = window.innerHeight;
+
+            const sx = (ndcX + 1) * 0.5;
+            const sy = (1 - ndcY) * 0.5;
+
+            const videoAspect = vw / Math.max(vh, 1);
+            const screenAspect = sw / Math.max(sh, 1);
+
+            let u = sx;
+            let v = sy;
+            if (videoAspect > screenAspect) {
+                const visibleRatio = screenAspect / videoAspect;
+                const cropX = (1 - visibleRatio) * 0.5;
+                u = cropX + sx * visibleRatio;
+            } else {
+                const visibleRatio = videoAspect / screenAspect;
+                const cropY = (1 - visibleRatio) * 0.5;
+                v = cropY + sy * visibleRatio;
+            }
+            return { u, v };
         }
 
-        function detectReticleInFrame(centerNormX = 0.5, centerNormY = 0.5, halfWinNorm = 0.45) {
-            const frame = captureLuminanceFrame();
-            if (!frame) return null;
-            return detectReticleInRegion(frame, centerNormX, centerNormY, halfWinNorm, 0);
-        }
+        // Check center scan region for high-contrast circular reticle target
+        function detectReticleInVideoFrame() {
+            const cx = Math.floor(TRACK_W * 0.5);
+            const cy = Math.floor(TRACK_H * 0.5);
+            const rInner = 10;
+            const rOuter = 20;
 
-        // Capture circularly-masked ZNCC visual template directly from the live camera frame
-        function captureReticleTemplate(frame, normX, normY, radiusNorm) {
-            if (!frame) return;
-            const { lum, w, h, minDim } = frame;
-            const cx = normX * w;
-            const cy = normY * h;
-            const radPx = Math.max(8, radiusNorm * minDim * 1.32);
+            let innerSum = 0, innerSq = 0, innerCount = 0;
+            let outerSum = 0, outerCount = 0;
 
-            function buildGrid(gridHalf) {
-                const uList = [];
-                const vList = [];
-                const rawVals = [];
-                for (let gy = -gridHalf; gy <= gridHalf; gy++) {
-                    const nv = gy / gridHalf;
-                    for (let gx = -gridHalf; gx <= gridHalf; gx++) {
-                        const nu = gx / gridHalf;
-                        if (nu * nu + nv * nv > 1.0) continue;
-                        const val = sampleBilinear(lum, w, h, cx + nu * radPx, cy + nv * radPx);
-                        if (val < 0) continue;
-                        uList.push(nu);
-                        vList.push(nv);
-                        rawVals.push(val);
+            for (let dy = -rOuter; dy <= rOuter; dy++) {
+                const y = cy + dy;
+                if (y < 0 || y >= TRACK_H) continue;
+                for (let dx = -rOuter; dx <= rOuter; dx++) {
+                    const x = cx + dx;
+                    if (x < 0 || x >= TRACK_W) continue;
+                    const dist = Math.hypot(dx, dy);
+                    const lum = grayFrame[y * TRACK_W + x];
+                    if (dist <= rInner) {
+                        innerSum += lum;
+                        innerSq += lum * lum;
+                        innerCount++;
+                    } else if (dist >= rInner + 3 && dist <= rOuter) {
+                        outerSum += lum;
+                        outerCount++;
                     }
                 }
-                if (rawVals.length < 16) return null;
-                let mean = 0;
-                for (let i = 0; i < rawVals.length; i++) mean += rawVals[i];
-                mean /= rawVals.length;
-
-                let normSq = 0;
-                const zeroMean = new Float32Array(rawVals.length);
-                for (let i = 0; i < rawVals.length; i++) {
-                    const d = rawVals[i] - mean;
-                    zeroMean[i] = d;
-                    normSq += d * d;
-                }
-                const norm = Math.sqrt(normSq);
-                if (norm < 12) return null;
-                for (let i = 0; i < zeroMean.length; i++) zeroMean[i] /= norm;
-
-                return {
-                    u: new Float32Array(uList),
-                    v: new Float32Array(vList),
-                    vals: zeroMean,
-                    count: rawVals.length
-                };
             }
 
-            const fine = buildGrid(5);   // ~81 circularly masked samples
-            const coarse = buildGrid(3); // ~29 fast coarse samples
-            if (!fine || !coarse) {
-                reticleTemplate.valid = false;
-                return;
-            }
+            if (innerCount === 0 || outerCount === 0) return false;
+            const innerMean = innerSum / innerCount;
+            const outerMean = outerSum / outerCount;
+            const innerStd = Math.sqrt(Math.max(0, innerSq / innerCount - innerMean * innerMean));
 
-            reticleTemplate.fineU = fine.u;
-            reticleTemplate.fineV = fine.v;
-            reticleTemplate.fineVals = fine.vals;
-            reticleTemplate.fineCount = fine.count;
-            reticleTemplate.coarseU = coarse.u;
-            reticleTemplate.coarseV = coarse.v;
-            reticleTemplate.coarseVals = coarse.vals;
-            reticleTemplate.coarseCount = coarse.count;
-            reticleTemplate.baseRadiusNorm = radiusNorm;
-            reticleTemplate.valid = true;
+            // Match dark circular core + bright border + internal logo contrast
+            const contrastDiff = outerMean - innerMean;
+            return (contrastDiff > 28 && innerStd > 18);
         }
 
-        function evalZNCC(lum, w, h, cx, cy, radPx, cosR, sinR, uArr, vArr, tVals, count) {
+        // Capture circularly-masked zero-mean unit-norm template directly from the scannable image
+        function captureReticleTemplate(centerX, centerY) {
+            templateSamples = [];
+            const rawVals = [];
+            const coords = [];
+            const radiusSq = TEMPLATE_HALF * TEMPLATE_HALF;
+
+            for (let dy = -TEMPLATE_HALF; dy <= TEMPLATE_HALF; dy += 2) {
+                for (let dx = -TEMPLATE_HALF; dx <= TEMPLATE_HALF; dx += 2) {
+                    if (dx * dx + dy * dy > radiusSq) continue;
+                    const x = Math.round(centerX + dx);
+                    const y = Math.round(centerY + dy);
+                    if (x < 1 || x >= TRACK_W - 1 || y < 1 || y >= TRACK_H - 1) continue;
+                    rawVals.push(grayFrame[y * TRACK_W + x]);
+                    coords.push({ dx, dy });
+                }
+            }
+
+            if (rawVals.length < 25) return false;
+
+            let mean = 0;
+            for (let i = 0; i < rawVals.length; i++) mean += rawVals[i];
+            mean /= rawVals.length;
+
+            let normSq = 0;
+            for (let i = 0; i < rawVals.length; i++) {
+                const v = rawVals[i] - mean;
+                normSq += v * v;
+            }
+            const norm = Math.sqrt(normSq);
+            if (norm < 12) return false;
+
+            for (let i = 0; i < rawVals.length; i++) {
+                templateSamples.push({
+                    dx: coords[i].dx,
+                    dy: coords[i].dy,
+                    val: (rawVals[i] - mean) / norm
+                });
+            }
+
+            spawnCameraRoll = getCameraRollAngle();
+            templateCaptured = true;
+            return true;
+        }
+
+        function getCameraRollAngle() {
+            camera.getWorldQuaternion(tmpQuat);
+            tmpEuler.setFromQuaternion(tmpQuat, 'YXZ');
+            return tmpEuler.z;
+        }
+
+        // Evaluate roll-compensated, scale-aware ZNCC correlation at pixel (cx, cy)
+        function evaluateZNCC(cx, cy, cosR, sinR, scale) {
+            const n = templateSamples.length;
             let sum = 0;
             let sumSq = 0;
             let dot = 0;
-            for (let i = 0; i < count; i++) {
-                const u = uArr[i];
-                const v = vArr[i];
-                const sx = cx + (u * cosR - v * sinR) * radPx;
-                const sy = cy + (u * sinR + v * cosR) * radPx;
-                const val = sampleBilinear(lum, w, h, sx, sy);
-                if (val < 0) return -1;
-                sum += val;
-                sumSq += val * val;
-                dot += val * tVals[i];
+
+            for (let i = 0; i < n; i++) {
+                const s = templateSamples[i];
+                const rx = (s.dx * cosR - s.dy * sinR) * scale;
+                const ry = (s.dx * sinR + s.dy * cosR) * scale;
+                const px = Math.round(cx + rx);
+                const py = Math.round(cy + ry);
+                if (px < 0 || px >= TRACK_W || py < 0 || py >= TRACK_H) return -1;
+
+                const lum = grayFrame[py * TRACK_W + px];
+                sum += lum;
+                sumSq += lum * lum;
+                dot += lum * s.val;
             }
-            const varNum = sumSq - (sum * sum) / count;
-            if (varNum < 16) return -1;
-            return dot / Math.sqrt(varNum);
+
+            const variance = sumSq - (sum * sum) / n;
+            if (variance < 60) return -1;
+            return dot / Math.sqrt(variance);
         }
 
-        function trackReticleTemplate(frame, predNormX, predNormY, curRadiusNorm, rollDelta) {
-            if (!frame || !reticleTemplate.valid) return null;
-            const { lum, w, h, minDim } = frame;
-            const cosR = Math.cos(rollDelta);
-            const sinR = Math.sin(rollDelta);
+        // Coarse-to-fine ZNCC search with parabolic sub-pixel peak refinement
+        function trackReticleTemplate(predPx, predPy) {
+            if (!templateCaptured || templateSamples.length === 0) return null;
 
-            const predX = predNormX * w;
-            const predY = predNormY * h;
-            const baseRadPx = Math.max(7, curRadiusNorm * minDim * 1.32);
+            const deltaRoll = getCameraRollAngle() - spawnCameraRoll;
+            const cosR = Math.cos(-deltaRoll);
+            const sinR = Math.sin(-deltaRoll);
 
-            // Pass 1: Coarse search around predicted position (wide enough for fast phone sweeps)
-            const searchR = Math.round(Math.min(w, h) * 0.22);
-            const step = 3;
-            let bestScore = 0.56;
-            let bestX = predX;
-            let bestY = predY;
+            const margin = Math.ceil(TEMPLATE_HALF * Math.max(1.2, lastTrackedScale)) + 2;
+            const searchRadius = isVisualLocked ? 22 : 44;
+            const step = isVisualLocked ? 3 : 4;
 
-            const minX = Math.max(baseRadPx + 2, predX - searchR);
-            const maxX = Math.min(w - baseRadPx - 3, predX + searchR);
-            const minY = Math.max(baseRadPx + 2, predY - searchR);
-            const maxY = Math.min(h - baseRadPx - 3, predY + searchR);
+            const minX = Math.max(margin, Math.floor(predPx - searchRadius));
+            const maxX = Math.min(TRACK_W - margin - 1, Math.ceil(predPx + searchRadius));
+            const minY = Math.max(margin, Math.floor(predPy - searchRadius));
+            const maxY = Math.min(TRACK_H - margin - 1, Math.ceil(predPy + searchRadius));
 
+            let bestScore = -1;
+            let bestX = predPx;
+            let bestY = predPy;
+
+            // Coarse pass
             for (let y = minY; y <= maxY; y += step) {
                 for (let x = minX; x <= maxX; x += step) {
-                    const sc = evalZNCC(
-                        lum, w, h, x, y, baseRadPx, cosR, sinR,
-                        reticleTemplate.coarseU, reticleTemplate.coarseV,
-                        reticleTemplate.coarseVals, reticleTemplate.coarseCount
-                    );
+                    const sc = evaluateZNCC(x, y, cosR, sinR, lastTrackedScale);
                     if (sc > bestScore) {
                         bestScore = sc;
                         bestX = x;
@@ -1829,195 +1601,191 @@
                     }
                 }
             }
-            if (bestScore <= 0.56) return null;
 
-            // Pass 2: 1-pixel fine ZNCC peak refinement
-            let fineScore = -1;
+            if (bestScore < 0.36) return null;
+
+            // Fine 1px pass around coarse peak
+            let fineScore = bestScore;
             let fineX = bestX;
             let fineY = bestY;
-            for (let dy = -3; dy <= 3; dy++) {
-                for (let dx = -3; dx <= 3; dx++) {
-                    const sc = evalZNCC(
-                        lum, w, h, bestX + dx, bestY + dy, baseRadPx, cosR, sinR,
-                        reticleTemplate.fineU, reticleTemplate.fineV,
-                        reticleTemplate.fineVals, reticleTemplate.fineCount
-                    );
+            for (let dy = -step; dy <= step; dy++) {
+                const y = bestY + dy;
+                if (y < margin || y >= TRACK_H - margin) continue;
+                for (let dx = -step; dx <= step; dx++) {
+                    const x = bestX + dx;
+                    if (x < margin || x >= TRACK_W - margin) continue;
+                    const sc = evaluateZNCC(x, y, cosR, sinR, lastTrackedScale);
                     if (sc > fineScore) {
                         fineScore = sc;
-                        fineX = bestX + dx;
-                        fineY = bestY + dy;
+                        fineX = x;
+                        fineY = y;
                     }
                 }
             }
-            if (fineScore < 0.62) return null;
 
-            // Pass 3: Parabolic sub-pixel peak fitting (~0.1px accuracy)
-            const sL = evalZNCC(lum, w, h, fineX - 1, fineY, baseRadPx, cosR, sinR, reticleTemplate.fineU, reticleTemplate.fineV, reticleTemplate.fineVals, reticleTemplate.fineCount);
-            const sR = evalZNCC(lum, w, h, fineX + 1, fineY, baseRadPx, cosR, sinR, reticleTemplate.fineU, reticleTemplate.fineV, reticleTemplate.fineVals, reticleTemplate.fineCount);
-            const sU = evalZNCC(lum, w, h, fineX, fineY - 1, baseRadPx, cosR, sinR, reticleTemplate.fineU, reticleTemplate.fineV, reticleTemplate.fineVals, reticleTemplate.fineCount);
-            const sD = evalZNCC(lum, w, h, fineX, fineY + 1, baseRadPx, cosR, sinR, reticleTemplate.fineU, reticleTemplate.fineV, reticleTemplate.fineVals, reticleTemplate.fineCount);
+            if (fineScore < 0.48) return null;
+
+            // Parabolic sub-pixel peak fitting (~0.1px accuracy)
+            const sL = evaluateZNCC(fineX - 1, fineY, cosR, sinR, lastTrackedScale);
+            const sR = evaluateZNCC(fineX + 1, fineY, cosR, sinR, lastTrackedScale);
+            const sU = evaluateZNCC(fineX, fineY - 1, cosR, sinR, lastTrackedScale);
+            const sD = evaluateZNCC(fineX, fineY + 1, cosR, sinR, lastTrackedScale);
 
             const denomX = 2 * (sL - 2 * fineScore + sR);
             const denomY = 2 * (sU - 2 * fineScore + sD);
-            const subX = (Math.abs(denomX) > 1e-4 && sL > 0 && sR > 0) ? THREE.MathUtils.clamp((sL - sR) / denomX, -0.5, 0.5) : 0;
-            const subY = (Math.abs(denomY) > 1e-4 && sU > 0 && sD > 0) ? THREE.MathUtils.clamp((sU - sD) / denomY, -0.5, 0.5) : 0;
+            const subX = (Math.abs(denomX) > 1e-4) ? Math.max(-0.5, Math.min(0.5, (sL - sR) / denomX)) : 0;
+            const subY = (Math.abs(denomY) > 1e-4) ? Math.max(-0.5, Math.min(0.5, (sU - sD) / denomY)) : 0;
 
-            const finalX = fineX + subX;
-            const finalY = fineY + subY;
-
-            // Pass 4: Gentle multi-scale check to keep constant real-world scale as camera proximity changes
-            let bestScaleFactor = 1.0;
+            // Lightweight multi-scale refinement
+            let bestScale = lastTrackedScale;
             let bestScaleScore = fineScore;
-            for (const sf of [0.94, 1.06]) {
-                const testRad = baseRadPx * sf;
-                if (testRad < 7 || testRad > minDim * 0.42) continue;
-                const sc = evalZNCC(lum, w, h, finalX, finalY, testRad, cosR, sinR, reticleTemplate.fineU, reticleTemplate.fineV, reticleTemplate.fineVals, reticleTemplate.fineCount);
-                if (sc > bestScaleScore + 0.008) {
+            const candScales = [
+                Math.max(0.55, lastTrackedScale * 0.94),
+                Math.min(1.85, lastTrackedScale * 1.06)
+            ];
+            for (let i = 0; i < candScales.length; i++) {
+                const cs = candScales[i];
+                const sc = evaluateZNCC(fineX, fineY, cosR, sinR, cs);
+                if (sc > bestScaleScore + 0.012) {
                     bestScaleScore = sc;
-                    bestScaleFactor = sf;
+                    bestScale = cs;
                 }
             }
 
             return {
-                normX: finalX / w,
-                normY: finalY / h,
-                radiusNorm: THREE.MathUtils.clamp(curRadiusNorm * bestScaleFactor, 0.04, 0.38),
-                score: bestScaleScore
+                u: (fineX + subX) / TRACK_W,
+                v: (fineY + subY) / TRACK_H,
+                scale: bestScale,
+                score: fineScore
             };
         }
 
-        // ============================================================
-        // 7. UNITY-STYLE XR ORIGIN TRANSFORM & CONSTANT SCALE LOCK
-        // ============================================================
-        function getCameraScreenUpAngle() {
-            if (!camera) return 0;
-            const camUp = new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion);
-            return Math.atan2(camUp.x, camUp.y);
+        // Every-frame XR Origin ray lock: moves cameraOffset so worldAnchor projects onto exact tracked (u, v)
+        function applyXROriginCameraLock(filteredU, filteredV, filteredScale) {
+            const { ndcX, ndcY } = videoUVToScreenNDC(filteredU, filteredV);
+
+            // Compute exact unit ray from camera orientation through tracked NDC screen coordinates
+            tmpVecA.set(ndcX, ndcY, 0.5).unproject(camera);
+            camera.getWorldPosition(tmpVecB);
+            tmpVecA.sub(tmpVecB).normalize();
+
+            // Target distance scales inversely with apparent marker size
+            const desiredDepth = Math.max(1.25, Math.min(5.2, ANCHOR_DEPTH / Math.max(0.5, filteredScale)));
+
+            // Place cameraOffset so that: cameraWorldPos + rayDir * desiredDepth === worldAnchor.position
+            tmpVecC.copy(worldAnchor.position).addScaledVector(tmpVecA, -desiredDepth);
+            cameraOffset.position.copy(tmpVecC);
+            camera.updateMatrixWorld(true);
         }
 
-        function applyXROriginCameraLock(normX, normY, distance) {
-            if (!camera || !cameraOffset || !xrOrigin) return;
-            xrOrigin.updateMatrixWorld(true);
+        function updateXROriginTracking(nowSec) {
+            if (!isEnvironmentSpawned) return;
 
-            // Compute ray through the tracked scannable image screen pixel in camera local space
-            const ndcX = normX * 2 - 1;
-            const ndcY = -(normY * 2 - 1);
-            const rayLocal = new THREE.Vector3(ndcX, ndcY, 0.5).unproject(camera);
-            const camWorld = new THREE.Vector3();
-            camera.getWorldPosition(camWorld);
-            const rayDirWorld = rayLocal.sub(camWorld).normalize();
-
-            // Place Camera Offset so the fixed Trackables origin (0,0,0) projects exactly onto (normX, normY)
-            cameraOffset.position.copy(rayDirWorld).multiplyScalar(-distance);
-            xrOrigin.updateMatrixWorld(true);
-        }
-
-        function applyXROriginTransform(normX, normY, radiusNorm, immediate, nowMs) {
-            const t = nowMs || performance.now();
-            if (immediate) {
-                xrOriginState.filterX.reset(normX, t);
-                xrOriginState.filterY.reset(normY, t);
-                xrOriginState.filterScale.reset(radiusNorm, t);
-                xrOriginState.smoothedNormX = normX;
-                xrOriginState.smoothedNormY = normY;
-                xrOriginState.trackedScaleNorm = radiusNorm;
-            } else {
-                xrOriginState.smoothedNormX = xrOriginState.filterX.filter(normX, t);
-                xrOriginState.smoothedNormY = xrOriginState.filterY.filter(normY, t);
-                xrOriginState.trackedScaleNorm = xrOriginState.filterScale.filter(radiusNorm, t);
-            }
-
-            // Solve real-world camera distance from reticle apparent scale so 3D portal scale stays constant
-            const ratio = xrOriginState.referenceRadiusNorm / Math.max(xrOriginState.trackedScaleNorm, 0.035);
-            xrOriginState.trackedDistance = THREE.MathUtils.clamp(INITIAL_ANCHOR_DIST * ratio, 0.38, 2.4);
-
-            applyXROriginCameraLock(xrOriginState.smoothedNormX, xrOriginState.smoothedNormY, xrOriginState.trackedDistance);
-        }
-
-        function maintainPortalScale(target) {
-            if (!target) return;
-            // Portal & occluder box remain permanently fixed at world (0,0,0) and constant doubled physical scale
-            target.position.set(0, 0, 0);
-            target.quaternion.copy(anchorQuaternion);
-            target.scale.setScalar(PORTAL_BASE_SCALE);
-        }
-
-        function updateXROriginTracking(nowMs) {
-            if (!currentTarget || !xrOriginState.isReticleLocked) return;
-
-            const video = document.getElementById('camera-feed');
-            if (!video || video.readyState < 2) return;
-
-            // Only run ZNCC template match when a fresh video frame arrives
-            if (video.currentTime !== xrOriginState.lastVideoTime) {
-                xrOriginState.lastVideoTime = video.currentTime;
-                const frame = captureLuminanceFrame();
-                if (frame) {
-                    // Gyro-predicted screen position of origin (0,0,0) for rapid phone motion
-                    const proj = new THREE.Vector3(0, 0, 0).project(camera);
-                    let predX = lastDetectedNormX;
-                    let predY = lastDetectedNormY;
-                    if (proj.z < 1 && Math.abs(proj.x) <= 1.2 && Math.abs(proj.y) <= 1.2) {
-                        predX = THREE.MathUtils.clamp((proj.x + 1) * 0.5, 0.08, 0.92);
-                        predY = THREE.MathUtils.clamp((1 - proj.y) * 0.5, 0.08, 0.92);
-                    }
-
-                    const rollDelta = getCameraScreenUpAngle() - xrOriginState.anchorScreenUpAngle;
-                    let det = reticleTemplate.valid
-                        ? trackReticleTemplate(frame, predX, predY, xrOriginState.trackedScaleNorm, rollDelta)
-                        : null;
-
-                    if (!det && lostTrackFrames >= 6) {
-                        det = detectReticleInRegion(frame, predX, predY, 0.28, xrOriginState.trackedScaleNorm)
-                            || scanFullFrameForReticle(frame, xrOriginState.trackedScaleNorm);
-                    }
-
-                    if (det) {
-                        lostTrackFrames = 0;
-                        lastDetectedNormX = det.normX;
-                        lastDetectedNormY = det.normY;
-                        xrOriginState.lastMatchVideoTime = video.currentTime;
-                        applyXROriginTransform(det.normX, det.normY, det.radiusNorm, false, nowMs);
-                        return;
-                    } else {
-                        lostTrackFrames++;
-                    }
+            const hasNewFrame = grabGrayscaleVideoFrame();
+            if (hasNewFrame && templateCaptured) {
+                // Predict where the scannable image moved using current gyroscope pose
+                tmpVecA.copy(worldAnchor.position).project(camera);
+                let predU = lastTrackedU;
+                let predV = lastTrackedV;
+                if (tmpVecA.z > -1 && tmpVecA.z < 1 && Math.abs(tmpVecA.x) < 1.3 && Math.abs(tmpVecA.y) < 1.3) {
+                    const predUV = screenNDCToVideoUV(tmpVecA.x, tmpVecA.y);
+                    predU = Math.max(0.05, Math.min(0.95, predUV.u));
+                    predV = Math.max(0.05, Math.min(0.95, predUV.v));
                 }
-            }
 
-            // Between video frames while still locked, re-apply camera ray lock with latest gyro pose
-            if (lostTrackFrames < 4) {
-                applyXROriginCameraLock(xrOriginState.smoothedNormX, xrOriginState.smoothedNormY, xrOriginState.trackedDistance);
+                const match = trackReticleTemplate(predU * TRACK_W, predV * TRACK_H);
+                if (match) {
+                    isVisualLocked = true;
+                    missedVisualFrames = 0;
+                    lastTrackedU = match.u;
+                    lastTrackedV = match.v;
+                    lastTrackedScale = match.scale;
+
+                    const fU = uEuroFilter.filter(match.u, nowSec);
+                    const fV = vEuroFilter.filter(match.v, nowSec);
+                    const fS = scaleEuroFilter.filter(match.scale, nowSec);
+                    applyXROriginCameraLock(fU, fV, fS);
+                } else {
+                    missedVisualFrames++;
+                    if (missedVisualFrames > 4) {
+                        isVisualLocked = false;
+                    }
+                    // When turned away from marker, worldAnchor naturally holds world-space pose via gyro
+                }
+            } else if (isVisualLocked && templateCaptured) {
+                // Keep ray-locked between video frames so gyro updates never slide relative to the video image
+                const fU = uEuroFilter.xFilter.initialized ? uEuroFilter.xFilter.s : lastTrackedU;
+                const fV = vEuroFilter.xFilter.initialized ? vEuroFilter.xFilter.s : lastTrackedV;
+                const fS = scaleEuroFilter.xFilter.initialized ? scaleEuroFilter.xFilter.s : lastTrackedScale;
+                applyXROriginCameraLock(fU, fV, fS);
             }
         }
 
         // ============================================================
-        // 8. SCANNER FLOW, UI STATE TRANSITIONS & TARGET SPAWNING
+        // 7. SPAWN AR ENVIRONMENT & UI PHASE TRANSITIONS
         // ============================================================
-        function updateTimerDisplay(sec) {
+        function spawnAREnvironment() {
+            if (isEnvironmentSpawned) return;
+            isEnvironmentSpawned = true;
+            isScanning = false;
+
+            const scannerUI = document.getElementById('scanner-ui');
+            if (scannerUI) scannerUI.style.display = 'none';
+
+            // Capture visual ZNCC template from center of the live camera feed if available
+            if (cameraReady) {
+                grabGrayscaleVideoFrame();
+                captureReticleTemplate(TRACK_W * 0.5, TRACK_H * 0.5);
+            }
+
+            // Place worldAnchor directly along the current camera gaze at ANCHOR_DEPTH
+            cameraOffset.position.set(0, 0, 0);
+            camera.updateMatrixWorld(true);
+
+            camera.getWorldPosition(tmpVecA);
+            camera.getWorldDirection(tmpVecB);
+            worldAnchor.position.copy(tmpVecA).addScaledVector(tmpVecB, ANCHOR_DEPTH);
+            worldAnchor.lookAt(tmpVecA);
+            worldAnchor.visible = true;
+
+            lastTrackedU = 0.5;
+            lastTrackedV = 0.5;
+            lastTrackedScale = 1.0;
+            uEuroFilter.reset(0.5);
+            vEuroFilter.reset(0.5);
+            scaleEuroFilter.reset(1.0);
+            isVisualLocked = templateCaptured;
+
+            // Randomize initial green target tick position
+            moveGreenTargetTick();
+            showARBrowsingUI();
+        }
+
+        function updateHoldRingProgress(percent, chargingFlag) {
+            const ring = document.getElementById('bottom-hold-ring');
+            const segments = document.querySelectorAll('#bottom-hold-ring .ring-segment');
+            if (ring) {
+                ring.classList.toggle('charging', !!chargingFlag);
+            }
+            const activeCount = Math.round((Math.max(0, Math.min(100, percent)) / 100) * segments.length);
+            segments.forEach((seg, idx) => {
+                seg.classList.toggle('active', chargingFlag && idx < activeCount);
+            });
+        }
+
+        function updateTimerDisplay(secInt) {
             const bg = document.getElementById('timer-value-bg');
             const fg = document.getElementById('timer-value-fg');
-            const text = String(Math.max(0, sec));
-            if (bg) bg.textContent = text;
-            if (fg) fg.textContent = text;
-        }
-
-        function updateHoldRingProgress(powerPercent, charging) {
-            const ring = document.getElementById('bottom-hold-ring');
-            if (!ring) return;
-            ring.classList.toggle('charging', !!charging);
-            const segments = ring.querySelectorAll('.ring-segment');
-            const litCount = charging ? Math.ceil((powerPercent / 100) * segments.length) : 0;
-            segments.forEach((seg, idx) => {
-                seg.classList.toggle('active', idx < litCount);
-            });
+            const valStr = String(Math.max(0, secInt));
+            if (bg) bg.textContent = valStr;
+            if (fg) fg.textContent = valStr;
         }
 
         function showARBrowsingUI() {
             uiPhase = 'browsing';
+            isGameActive = true;
             isGameOver = false;
-            isCountdownActive = false;
-            timeLeft = ROUND_DURATION_SEC;
+            roundTimeLeft = ROUND_DURATION_SEC;
             lastDisplayedSecond = ROUND_DURATION_SEC;
             updateTimerDisplay(ROUND_DURATION_SEC);
 
@@ -2033,17 +1801,13 @@
             if (browsingBadge) browsingBadge.style.display = 'flex';
             if (gameTimeBadge) gameTimeBadge.style.display = 'none';
             if (verticalSlider) verticalSlider.style.display = 'none';
-            if (gameOverOverlay) gameOverOverlay.style.display = 'none';
             if (bottomHoldArea) bottomHoldArea.style.display = 'flex';
+            if (gameOverOverlay) gameOverOverlay.style.display = 'none';
 
-            if (tapHoldTimerId) {
-                clearTimeout(tapHoldTimerId);
-                tapHoldTimerId = null;
-            }
+            // Reveal "Tap and Hold" text 0.5 seconds after AR Browsing UI appears
+            clearTimeout(tapHoldTimerId);
             if (tapHoldText) {
-                tapHoldText.style.display = 'inline-block';
                 tapHoldText.classList.remove('visible');
-                // Reveal "Tap and Hold" exactly 0.5 seconds after AR Browsing UI appears
                 tapHoldTimerId = setTimeout(() => {
                     if (uiPhase === 'browsing') {
                         tapHoldText.classList.add('visible');
@@ -2051,21 +1815,21 @@
                 }, 500);
             }
             updateHoldRingProgress(0, false);
+
+            // Start outdoorsDayTime_Ambience.wav & VoiceOver_CalmNarrator.wav for AR Browsing UI
+            playARBrowsingAudio();
         }
 
         function showGameTimeUI() {
             if (uiPhase === 'gametime' || uiPhase === 'gameover') return;
             uiPhase = 'gametime';
-            isCountdownActive = true;
-            timeLeft = ROUND_DURATION_SEC;
+            isGameActive = true;
+            isGameOver = false;
+            roundTimeLeft = ROUND_DURATION_SEC;
             lastDisplayedSecond = ROUND_DURATION_SEC;
             updateTimerDisplay(ROUND_DURATION_SEC);
 
-            if (tapHoldTimerId) {
-                clearTimeout(tapHoldTimerId);
-                tapHoldTimerId = null;
-            }
-
+            clearTimeout(tapHoldTimerId);
             const frameBorder = document.getElementById('ar-frame-border');
             const browsingBadge = document.getElementById('ar-browsing-badge');
             const gameTimeBadge = document.getElementById('game-time-badge');
@@ -2076,143 +1840,92 @@
 
             if (frameBorder) frameBorder.style.display = 'block';
             if (browsingBadge) browsingBadge.style.display = 'none';
-            if (tapHoldText) {
-                tapHoldText.classList.remove('visible');
-                tapHoldText.style.display = 'none';
-            }
+            if (tapHoldText) tapHoldText.classList.remove('visible');
             if (gameTimeBadge) gameTimeBadge.style.display = 'flex';
             if (verticalSlider) verticalSlider.style.display = 'flex';
             if (bottomHoldArea) bottomHoldArea.style.display = 'flex';
             if (gameOverOverlay) gameOverOverlay.style.display = 'none';
+
+            // Stop browsing audio and start VoiceOver_GameTime.wav + gametimescore.wav
+            playGameTimeAudio();
         }
 
         function showGameOverUI() {
             if (uiPhase === 'gameover') return;
             uiPhase = 'gameover';
+            isGameActive = false;
             isGameOver = true;
-            isCountdownActive = false;
             isCharging = false;
             currentPower = 0;
 
-            const fill = document.getElementById('power-fill');
-            if (fill) fill.style.height = '0%';
-            updateHoldRingProgress(0, false);
-
-            const frameBorder = document.getElementById('ar-frame-border');
+            clearTimeout(tapHoldTimerId);
+            const powerFill = document.getElementById('power-fill');
             const browsingBadge = document.getElementById('ar-browsing-badge');
             const gameTimeBadge = document.getElementById('game-time-badge');
             const verticalSlider = document.getElementById('vertical-power-slider');
             const bottomHoldArea = document.getElementById('bottom-hold-area');
+            const tapHoldText = document.getElementById('tap-hold-text');
             const gameOverOverlay = document.getElementById('game-over-overlay');
             const finalScoreEl = document.getElementById('final-score-value');
 
-            if (frameBorder) frameBorder.style.display = 'block';
+            if (powerFill) powerFill.style.height = '0%';
+            updateHoldRingProgress(0, false);
+
             if (browsingBadge) browsingBadge.style.display = 'none';
             if (gameTimeBadge) gameTimeBadge.style.display = 'none';
             if (verticalSlider) verticalSlider.style.display = 'none';
             if (bottomHoldArea) bottomHoldArea.style.display = 'none';
+            if (tapHoldText) tapHoldText.classList.remove('visible');
 
             // Display the exact score shown on the 3D box display
             if (finalScoreEl) finalScoreEl.textContent = String(score);
             if (gameOverOverlay) gameOverOverlay.style.display = 'flex';
+
+            // Stop all audio when Game Over UI is active
+            stopAllAudio();
+        }
+
+        function restartRound() {
+            score = 0;
+            update3DScoreboard(score);
+            frisbeeActive = false;
+            if (frisbeeMesh) frisbeeMesh.visible = false;
+            currentPower = 0;
+            const powerFill = document.getElementById('power-fill');
+            if (powerFill) powerFill.style.height = '0%';
+            moveGreenTargetTick();
+            showARBrowsingUI();
         }
 
         function startScanningForReticle() {
             uiPhase = 'scanning';
-            isScanningMarker = true;
-            scanDetectHits = 0;
-            scanAccumX = 0;
-            scanAccumY = 0;
-            scanAccumR = 0;
-            lastScanCheckTime = 0;
-
+            isScanning = true;
+            reticleStableFrames = 0;
             const scannerUI = document.getElementById('scanner-ui');
             if (scannerUI) scannerUI.style.display = 'flex';
         }
 
-        function completeReticleScan(detectedResult) {
-            if (!isScanningMarker) return;
-            isScanningMarker = false;
-
-            const scannerUI = document.getElementById('scanner-ui');
-            if (scannerUI) scannerUI.style.display = 'none';
-
-            spawnTargetOnReticle(detectedResult);
-
-            // Show AR Browsing UI once the camera is active and 3D portal + occluder box spawn in
-            showARBrowsingUI();
-
-            randomizeTargetPower();
-            isGameActive = true;
-        }
-
-        function spawnTargetOnReticle(initialDetOverride) {
-            if (!targetTemplateMesh || activeTargets.length >= 1) return;
-
-            xrOrigin.updateMatrixWorld(true);
-
-            const spawnFrame = captureLuminanceFrame();
-            const initialDet = initialDetOverride || (spawnFrame ? detectReticleInRegion(spawnFrame, 0.5, 0.5, 0.40, 0) : null);
-            const spawnNormX = initialDet ? initialDet.normX : 0.5;
-            const spawnNormY = initialDet ? initialDet.normY : 0.5;
-            const spawnRadiusNorm = (initialDet && initialDet.radiusNorm > 0.015) ? initialDet.radiusNorm : 0.14;
-
-            lastDetectedNormX = spawnNormX;
-            lastDetectedNormY = spawnNormY;
-            lostTrackFrames = 0;
-
-            // Calibrate XR Origin reference reticle size & roll angle at spawn
-            xrOriginState.referenceRadiusNorm = spawnRadiusNorm;
-            xrOriginState.trackedScaleNorm = spawnRadiusNorm;
-            xrOriginState.trackedDistance = INITIAL_ANCHOR_DIST;
-            xrOriginState.anchorScreenUpAngle = getCameraScreenUpAngle();
-            xrOriginState.isReticleLocked = true;
-            const video = document.getElementById('camera-feed');
-            if (video) {
-                xrOriginState.lastVideoTime = video.currentTime;
-                xrOriginState.lastMatchVideoTime = video.currentTime;
-            }
-
-            // Capture the exact visual ZNCC template of the scannable image from the live camera feed
-            if (spawnFrame) {
-                captureReticleTemplate(spawnFrame, spawnNormX, spawnNormY, spawnRadiusNorm);
-            }
-
-            // Place the XR Origin camera at the tracked real-world offset from origin (0, 0, 0)
-            applyXROriginTransform(spawnNormX, spawnNormY, spawnRadiusNorm, true, performance.now());
-
-            // Use the built high-detail portal directly (preserves all InstancedMesh instanceColor buffers)
-            const targetPortal = targetTemplateMesh;
-            targetPortal.position.set(0, 0, 0);
-
-            // Orient the portal upright on the vertical wall plane facing the camera's initial world position
-            const camWorldPos = new THREE.Vector3();
-            camera.getWorldPosition(camWorldPos);
-            targetPortal.rotation.set(0, Math.atan2(camWorldPos.x, camWorldPos.z), 0);
-            anchorQuaternion.copy(targetPortal.quaternion);
-
-            // Lock constant physical scale for both the 3D environment and occluder box
-            targetPortal.scale.setScalar(PORTAL_BASE_SCALE);
-            maintainPortalScale(targetPortal);
-
-            trackablesRoot.add(targetPortal);
-            activeTargets.push(targetPortal);
-            currentTarget = targetPortal;
-            updateBlockScoreboard(score);
-        }
-
         // ============================================================
-        // 9. SLINGSHOT POWER METER & FRISBEE BASKET-ENTRY ANIMATION
+        // 8. SLINGSHOT VERTICAL METER & FRISBEE THROW MECHANICS
         // ============================================================
-        function randomizeTargetPower() {
-            targetPower = Math.floor(25 + Math.random() * 50);
+        function moveGreenTargetTick() {
+            // Keep target well inside playable vertical range (22% - 82%) and noticeably shifted
+            let nextTarget = targetPercent;
+            for (let i = 0; i < 6; i++) {
+                const candidate = Math.round(22 + Math.random() * 60);
+                if (Math.abs(candidate - targetPercent) >= 14) {
+                    nextTarget = candidate;
+                    break;
+                }
+            }
+            targetPercent = nextTarget;
             const targetLine = document.getElementById('target-line');
             if (targetLine) {
-                targetLine.style.bottom = targetPower + '%';
+                targetLine.style.bottom = targetPercent + '%';
             }
         }
 
-        function showScorePopup() {
+        function triggerScorePopup() {
             const popup = document.getElementById('score-popup');
             if (!popup) return;
             popup.style.display = 'block';
@@ -2220,360 +1933,173 @@
             popup.style.transform = 'translate(-50%, -50%) scale(1)';
 
             requestAnimationFrame(() => {
-                popup.style.transform = 'translate(-50%, -120%) scale(1.15)';
+                popup.style.transform = 'translate(-50%, -135%) scale(1.12)';
                 popup.style.opacity = '0';
             });
 
-            setTimeout(() => {
+            clearTimeout(popup._timer);
+            popup._timer = setTimeout(() => {
                 popup.style.display = 'none';
             }, 620);
         }
 
         function throwFrisbee(powerPercent) {
-            if (!frisbeeMesh || frisbeeActive || !isGameActive || isGameOver) return;
+            if (frisbeeActive || !isEnvironmentSpawned || isGameOver) return;
 
-            // Transition from AR Browsing UI to Game Time UI & start the 10s countdown on launch
+            // Launching a frisbee transitions from AR Browsing UI to Game Time UI
             if (uiPhase === 'browsing') {
                 showGameTimeUI();
             }
 
-            // Purple line hitting the green target line scores on the disc golf basket
-            frisbeeIsHit = Math.abs(powerPercent - targetPower) <= tolerance;
+            const diff = powerPercent - targetPercent;
+            frisbeeWillScore = Math.abs(diff) <= HIT_TOLERANCE;
             frisbeeActive = true;
-            frisbeePhase = 'flying';
-            frisbeeFlightTime = 0;
-            frisbeeEnterTime = 0;
-            frisbeeFlightDuration = 0.62;
+            frisbeeProgress = 0;
+            frisbeeDuration = frisbeeWillScore ? 0.88 : 0.96;
 
-            xrOrigin.updateMatrixWorld(true);
+            // Start right inside the portal mouth
+            frisbeeStartLocal.set(0, -0.45, 0.25);
 
-            // Read world-space camera pose from the XR Origin hierarchy
-            const camWorldPos = new THREE.Vector3();
-            const camWorldQuat = new THREE.Quaternion();
-            camera.getWorldPosition(camWorldPos);
-            camera.getWorldQuaternion(camWorldQuat);
-
-            const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(camWorldQuat).normalize();
-            const up = new THREE.Vector3(0, 1, 0).applyQuaternion(camWorldQuat).normalize();
-            const right = new THREE.Vector3(1, 0, 0).applyQuaternion(camWorldQuat).normalize();
-
-            frisbeeStartPos.copy(camWorldPos)
-                .addScaledVector(forward, 0.18)
-                .addScaledVector(up, -0.075);
-
-            frisbeeMesh.position.copy(frisbeeStartPos);
-            frisbeeMesh.quaternion.copy(camWorldQuat);
-            frisbeeMesh.scale.setScalar(0.85);
-            frisbeeMesh.visible = true;
-
-            if (frisbeeIsHit && currentTarget) {
-                const chains = currentTarget.getObjectByName('basket-chains');
-                const basket = currentTarget.getObjectByName('disc-golf-basket');
-                if (chains) {
-                    chains.getWorldPosition(frisbeeTargetPoint);
-                    frisbeeTargetPoint.y -= 0.011 * (currentTarget.scale.y || PORTAL_BASE_SCALE);
-                } else if (basket) {
-                    basket.getWorldPosition(frisbeeTargetPoint);
-                    frisbeeTargetPoint.y += 0.048 * (currentTarget.scale.y || PORTAL_BASE_SCALE);
-                } else {
-                    frisbeeTargetPoint.copy(currentTarget.position);
-                }
+            if (frisbeeWillScore) {
+                // Smooth hyzer arc straight into the disc golf basket chains
+                frisbeeControlLocal.set(-0.22, 0.36, -1.25);
+                frisbeeEndLocal.copy(basketTargetLocal);
             } else {
-                const powerDelta = (powerPercent - targetPower) / 100;
-                const missDist = currentTarget ? currentTarget.position.distanceTo(camWorldPos) + 0.35 : 1.3;
-                frisbeeTargetPoint.copy(camWorldPos)
-                    .addScaledVector(forward, missDist)
-                    .addScaledVector(right, (Math.random() > 0.5 ? 1 : -1) * 0.28)
-                    .addScaledVector(up, powerDelta * 0.65);
+                // Miss short or overshoot based on how far off the purple line was from the green tick
+                const missRatio = Math.max(-1, Math.min(1, diff / 45));
+                const sideDrift = (diff >= 0 ? 0.48 : -0.42) + (Math.random() - 0.5) * 0.18;
+                const endZ = basketTargetLocal.z - missRatio * 1.35;
+                const endY = missRatio < 0 ? -0.74 : -0.58;
+                frisbeeControlLocal.set(sideDrift * 0.55, 0.28 + missRatio * 0.22, (0.25 + endZ) * 0.5);
+                frisbeeEndLocal.set(sideDrift, endY, endZ);
             }
 
-            // Smooth parabolic arc into the basket chains
-            frisbeeControlPoint.lerpVectors(frisbeeStartPos, frisbeeTargetPoint, 0.5);
-            frisbeeControlPoint.y += 0.16;
+            if (frisbeeMesh) {
+                frisbeeMesh.position.copy(frisbeeStartLocal);
+                frisbeeMesh.rotation.set(0.08, 0, -0.18);
+                frisbeeMesh.visible = true;
+            }
         }
 
-        function updateFrisbeeAnimation(dt) {
+        function updateFrisbeeFlight(dt) {
             if (!frisbeeActive || !frisbeeMesh) return;
 
-            if (frisbeePhase === 'flying') {
-                frisbeeFlightTime += dt;
-                const t = Math.min(frisbeeFlightTime / frisbeeFlightDuration, 1);
+            frisbeeProgress += dt / frisbeeDuration;
+            const t = Math.min(1, frisbeeProgress);
+            const inv = 1 - t;
 
-                const invT = 1 - t;
-                frisbeeMesh.position.set(
-                    invT * invT * frisbeeStartPos.x + 2 * invT * t * frisbeeControlPoint.x + t * t * frisbeeTargetPoint.x,
-                    invT * invT * frisbeeStartPos.y + 2 * invT * t * frisbeeControlPoint.y + t * t * frisbeeTargetPoint.y,
-                    invT * invT * frisbeeStartPos.z + 2 * invT * t * frisbeeControlPoint.z + t * t * frisbeeTargetPoint.z
-                );
+            // Quadratic Bezier trajectory in worldAnchor local space
+            const x = inv * inv * frisbeeStartLocal.x + 2 * inv * t * frisbeeControlLocal.x + t * t * frisbeeEndLocal.x;
+            const y = inv * inv * frisbeeStartLocal.y + 2 * inv * t * frisbeeControlLocal.y + t * t * frisbeeEndLocal.y;
+            const z = inv * inv * frisbeeStartLocal.z + 2 * inv * t * frisbeeControlLocal.z + t * t * frisbeeEndLocal.z;
 
-                // Perspective scaling down to match the disc golf basket proportions
-                frisbeeMesh.rotation.y += dt * 18;
-                frisbeeMesh.scale.setScalar(THREE.MathUtils.lerp(0.85, 0.18, t));
+            frisbeeMesh.position.set(x, y, z);
+            frisbeeMesh.rotation.y += dt * 18.0;
+            frisbeeMesh.rotation.z = -0.22 * (1 - t);
 
-                if (t >= 1) {
-                    if (frisbeeIsHit) {
-                        frisbeePhase = 'entering';
-                        frisbeeEnterTime = 0;
-                        frisbeeDropStart.copy(frisbeeTargetPoint);
-                        frisbeeDropEnd.copy(frisbeeTargetPoint);
-                        frisbeeDropEnd.y -= 0.028 * (currentTarget ? currentTarget.scale.y : PORTAL_BASE_SCALE);
+            if (frisbeeProgress >= 1) {
+                frisbeeActive = false;
+                frisbeeMesh.visible = false;
 
-                        if (!isGameOver) {
-                            score += 1;
-                            updateBlockScoreboard(score);
-                            const finalScoreEl = document.getElementById('final-score-value');
-                            if (finalScoreEl) finalScoreEl.textContent = String(score);
-                            showScorePopup();
-                        }
-                    } else {
-                        frisbeeActive = false;
-                        frisbeePhase = 'idle';
-                        frisbeeMesh.visible = false;
-                        if (!isGameOver) {
-                            randomizeTargetPower();
-                        }
-                    }
-                }
-            } else if (frisbeePhase === 'entering') {
-                frisbeeEnterTime += dt;
-                const t = Math.min(frisbeeEnterTime / frisbeeEnterDuration, 1);
-                const easeOut = 1 - Math.pow(1 - t, 2);
-
-                frisbeeMesh.position.lerpVectors(frisbeeDropStart, frisbeeDropEnd, easeOut);
-                frisbeeMesh.rotation.y += dt * (10 * (1 - t));
-                frisbeeMesh.scale.setScalar(THREE.MathUtils.lerp(0.18, 0.16, easeOut));
-
-                // Rattle the hanging basket chains on impact
-                if (currentTarget) {
-                    const chains = currentTarget.getObjectByName('basket-chains');
-                    if (chains) {
-                        const shake = Math.sin(t * Math.PI * 8) * (1 - t) * 0.18;
-                        chains.rotation.z = shake;
-                        chains.rotation.x = shake * 0.6;
-                    }
+                if (frisbeeWillScore && !isGameOver) {
+                    score += 1;
+                    update3DScoreboard(score);
+                    chainRattleTimer = 0.45;
+                    triggerScorePopup();
                 }
 
-                if (t >= 1) {
-                    if (currentTarget) {
-                        const chains = currentTarget.getObjectByName('basket-chains');
-                        if (chains) chains.rotation.set(0, 0, 0);
-                    }
-                    frisbeeActive = false;
-                    frisbeePhase = 'idle';
-                    frisbeeMesh.visible = false;
-                    if (!isGameOver) {
-                        randomizeTargetPower();
-                    }
+                // Shift green target tick to a fresh position for the next throw
+                if (!isGameOver) {
+                    moveGreenTargetTick();
                 }
             }
         }
 
         // ============================================================
-        // 10. GAME LIFECYCLE (START / RESTART / MAIN ANIMATION LOOP)
+        // 9. START GAME & USER INPUT HANDLERS
         // ============================================================
-        function restartRound() {
-            if (uiPhase !== 'gameover') return;
-            score = 0;
-            updateBlockScoreboard(0);
-            const finalScoreEl = document.getElementById('final-score-value');
-            if (finalScoreEl) finalScoreEl.textContent = '0';
-
-            frisbeeActive = false;
-            frisbeePhase = 'idle';
-            if (frisbeeMesh) frisbeeMesh.visible = false;
-
-            currentPower = 0;
-            isCharging = false;
-            const fill = document.getElementById('power-fill');
-            if (fill) fill.style.height = '0%';
-
-            randomizeTargetPower();
-            showARBrowsingUI();
-        }
-
         function startGame() {
             if (hasGameStarted) return;
             hasGameStarted = true;
 
+            // Unlock all .wav audio tracks during the initial Start Game tap for mobile browsers
+            unlockAllAudio();
+
             // Request iOS 13+ DeviceOrientation permission without blocking game startup
-            // Fade out & hide Start button and Start instructions
+            if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+                DeviceOrientationEvent.requestPermission()
+                    .then((state) => {
+                        if (state === 'granted') initOrientationTracking();
+                    })
+                    .catch(() => {
+                        initOrientationTracking();
+                    });
+            } else {
+                initOrientationTracking();
+            }
+
+            // Fade out Start Game button and start screen instructions
             const scanBtn = document.getElementById('scan-btn');
+            const startInstructions = document.getElementById('start-instructions');
             if (scanBtn) {
                 scanBtn.style.opacity = '0';
                 scanBtn.style.pointerEvents = 'none';
-                setTimeout(() => { scanBtn.style.display = 'none'; }, 360);
             }
-
-            const startInstructions = document.getElementById('start-instructions');
             if (startInstructions) {
                 startInstructions.style.opacity = '0';
-                setTimeout(() => { startInstructions.style.display = 'none'; }, 360);
             }
 
-            initThreeJS();
-            startCameraFeed();
-            startScanningForReticle();
-
-            if (!isAnimationLoopStarted) {
-                isAnimationLoopStarted = true;
-                lastTime = performance.now();
-                requestAnimationFrame(animate);
-            }
+            setTimeout(() => {
+                if (scanBtn) scanBtn.style.display = 'none';
+                if (startInstructions) startInstructions.style.display = 'none';
+                startScanningForReticle();
+                startCameraFeed();
+            }, 340);
         }
 
-        function animate(now) {
-            requestAnimationFrame(animate);
-
-            const dt = Math.min(Math.max((now - lastTime) / 1000, 0), 0.05);
-            lastTime = now;
-
-            // Update mobile gyroscope orientation or desktop look fallback
-            if (controls && controls.deviceOrientation && controls.deviceOrientation.alpha !== null) {
-                controls.update();
-            } else if (camera) {
-                camera.rotation.order = 'YXZ';
-                camera.rotation.y = desktopYaw;
-                camera.rotation.x = desktopPitch;
-            }
-
-            // Refresh XR Origin world matrices BEFORE scanning & transforming tracking data
-            if (xrOrigin) {
-                xrOrigin.updateMatrixWorld(true);
-            }
-
-            // Active live reticle scanning during the scanning phase (averaged across 4 consistent frames)
-            if (isScanningMarker && (now - lastScanCheckTime >= 60)) {
-                lastScanCheckTime = now;
-                const frame = captureLuminanceFrame();
-                const det = frame
-                    ? (detectReticleInRegion(frame, 0.5, 0.5, 0.24, 0) || scanFullFrameForReticle(frame, 0))
-                    : null;
-
-                const scannerFrameEl = document.getElementById('scanner-frame');
-                if (det) {
-                    const delta = Math.hypot(det.normX - lastScanNormX, det.normY - lastScanNormY);
-                    if (scanDetectHits === 0 || delta < 0.06) {
-                        scanDetectHits++;
-                        scanAccumX += det.normX;
-                        scanAccumY += det.normY;
-                        scanAccumR += det.radiusNorm;
-                    } else {
-                        scanDetectHits = 1;
-                        scanAccumX = det.normX;
-                        scanAccumY = det.normY;
-                        scanAccumR = det.radiusNorm;
-                    }
-                    lastScanNormX = det.normX;
-                    lastScanNormY = det.normY;
-                    if (scannerFrameEl) scannerFrameEl.style.borderStyle = 'solid';
-
-                    if (scanDetectHits >= 4) {
-                        completeReticleScan({
-                            normX: scanAccumX / scanDetectHits,
-                            normY: scanAccumY / scanDetectHits,
-                            radiusNorm: scanAccumR / scanDetectHits
-                        });
-                    }
-                } else {
-                    scanDetectHits = 0;
-                    scanAccumX = 0;
-                    scanAccumY = 0;
-                    scanAccumR = 0;
-                    if (scannerFrameEl) scannerFrameEl.style.borderStyle = 'dashed';
-                }
-            }
-
-            // Continuously lock 3D environment & occluder box to scannable image via ZNCC + One-Euro + XR Origin
-            if (currentTarget) {
-                updateXROriginTracking(now);
-                maintainPortalScale(currentTarget);
-            }
-
-            // Update 10-Second Game Time Countdown
-            if (isCountdownActive && uiPhase === 'gametime' && !isGameOver) {
-                timeLeft -= dt;
-                const displaySec = Math.max(0, Math.ceil(timeLeft));
-                if (displaySec !== lastDisplayedSecond) {
-                    lastDisplayedSecond = displaySec;
-                    updateTimerDisplay(displaySec);
-                }
-                if (timeLeft <= 0) {
-                    updateTimerDisplay(0);
-                    showGameOverUI();
-                }
-            }
-
-            // Update Vertical Slingshot Power Meter & Segmented Ring Charge
-            if (isCharging && isGameActive && !isGameOver && !frisbeeActive) {
-                currentPower += powerDirection * chargeSpeed * dt;
-                if (currentPower >= 100) {
-                    currentPower = 100;
-                    powerDirection = -1;
-                } else if (currentPower <= 0) {
-                    currentPower = 0;
-                    powerDirection = 1;
-                }
-                const fill = document.getElementById('power-fill');
-                if (fill) fill.style.height = currentPower + '%';
-                updateHoldRingProgress(currentPower, true);
-            }
-
-            // Update Frisbee Flight & Basket-Entry Animation
-            updateFrisbeeAnimation(dt);
-
-            if (renderer && scene && camera) {
-                renderer.render(scene, camera);
-            }
-        }
-
-        // ============================================================
-        // 11. MOBILE-SAFE INPUT & BUTTON EVENT LISTENERS
-        // ============================================================
-        window.onload = function () {
+        function bindInteractionEvents() {
             const scanBtn = document.getElementById('scan-btn');
-            const gameOverCard = document.getElementById('game-over-card');
             const scannerFrame = document.getElementById('scanner-frame');
+            const gameOverCard = document.getElementById('game-over-card');
 
-            // Start Game button listeners (mobile touch + desktop click)
             if (scanBtn) {
-                const handleStart = (e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    startGame();
-                };
-                scanBtn.addEventListener('click', handleStart);
-                scanBtn.addEventListener('touchend', handleStart, { passive: false });
+                scanBtn.addEventListener('click', startGame);
             }
 
-            // Game Over card tap-to-replay listeners
-            if (gameOverCard) {
-                const handleRestart = (e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    restartRound();
-                };
-                gameOverCard.addEventListener('click', handleRestart);
-                gameOverCard.addEventListener('touchend', handleRestart, { passive: false });
-            }
-
-            // Manual tap-to-scan on the green reticle scanner frame
+            // Allow manual tap on the scanner frame to immediately lock & spawn the 3D environment
             if (scannerFrame) {
-                const handleManualScan = (e) => {
-                    e.preventDefault();
+                scannerFrame.addEventListener('click', (e) => {
                     e.stopPropagation();
-                    if (isScanningMarker) {
-                        const det = detectReticleInFrame(0.5, 0.5, 0.45);
-                        completeReticleScan(det);
+                    retryPendingAudio();
+                    if (isScanning && !isEnvironmentSpawned) {
+                        spawnAREnvironment();
                     }
-                };
-                scannerFrame.addEventListener('click', handleManualScan);
-                scannerFrame.addEventListener('touchend', handleManualScan, { passive: false });
+                });
+            }
+
+            // Play Again? button on Game Over UI
+            if (gameOverCard) {
+                gameOverCard.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    retryPendingAudio();
+                    if (uiPhase === 'gameover') {
+                        restartRound();
+                    }
+                });
+                gameOverCard.addEventListener('keydown', (e) => {
+                    if ((e.key === 'Enter' || e.key === ' ') && uiPhase === 'gameover') {
+                        e.preventDefault();
+                        restartRound();
+                    }
+                });
             }
 
             // Hold-to-charge & release-to-throw slingshot power meter controls
             const beginCharge = (e) => {
+                retryPendingAudio();
                 if (!isGameActive || isGameOver || frisbeeActive) return;
                 if (e.target && e.target.closest('button, #game-over-card, #scanner-frame')) return;
+
                 isCharging = true;
                 currentPower = 0;
                 powerDirection = 1;
@@ -2583,51 +2109,153 @@
             const releaseCharge = () => {
                 if (!isCharging) return;
                 isCharging = false;
-                const launchedPower = currentPower;
+                const launchPower = currentPower;
                 currentPower = 0;
-                const fill = document.getElementById('power-fill');
-                if (fill) fill.style.height = '0%';
+
+                const powerFill = document.getElementById('power-fill');
+                if (powerFill) powerFill.style.height = '0%';
                 updateHoldRingProgress(0, false);
-                throwFrisbee(launchedPower);
+
+                if (isGameActive && !isGameOver && !frisbeeActive) {
+                    throwFrisbee(launchPower);
+                }
             };
 
-            window.addEventListener('touchstart', (e) => {
-                if (!isGameActive || isGameOver) return;
-                beginCharge(e);
-            }, { passive: true });
-
-            window.addEventListener('touchend', () => {
-                if (!isGameActive || isGameOver) return;
-                releaseCharge();
-            }, { passive: true });
+            window.addEventListener('touchstart', beginCharge, { passive: true });
+            window.addEventListener('touchend', releaseCharge, { passive: true });
+            window.addEventListener('touchcancel', releaseCharge, { passive: true });
 
             window.addEventListener('mousedown', (e) => {
                 if (e.button === 2) {
-                    isDraggingLook = true;
-                    prevMouseX = e.clientX;
-                    prevMouseY = e.clientY;
+                    // Right-click drag rotates camera on desktop preview
+                    isDraggingCamera = true;
+                    lastDragX = e.clientX;
+                    lastDragY = e.clientY;
                     return;
                 }
                 beginCharge(e);
             });
 
             window.addEventListener('mousemove', (e) => {
-                if (!isDraggingLook) return;
-                desktopYaw -= (e.clientX - prevMouseX) * 0.004;
-                desktopPitch = THREE.MathUtils.clamp(desktopPitch - (e.clientY - prevMouseY) * 0.004, -1.2, 1.2);
-                prevMouseX = e.clientX;
-                prevMouseY = e.clientY;
+                if (!isDraggingCamera || hasDeviceOrientation) return;
+                const dx = e.clientX - lastDragX;
+                const dy = e.clientY - lastDragY;
+                lastDragX = e.clientX;
+                lastDragY = e.clientY;
+                manualYaw -= dx * 0.004;
+                manualPitch = Math.max(-0.85, Math.min(0.85, manualPitch - dy * 0.004));
             });
 
-            window.addEventListener('mouseup', (e) => {
-                if (e.button === 2) {
-                    isDraggingLook = false;
-                    return;
-                }
+            window.addEventListener('mouseup', () => {
+                isDraggingCamera = false;
                 releaseCharge();
             });
 
             window.addEventListener('contextmenu', (e) => e.preventDefault());
+        }
+
+        // ============================================================
+        // 10. MAIN RENDER & GAME LOOP
+        // ============================================================
+        let lastFrameTimeMs = 0;
+
+        function animate(nowMs) {
+            requestAnimationFrame(animate);
+
+            const nowSec = nowMs * 0.001;
+            const dt = lastFrameTimeMs ? Math.min(0.05, (nowMs - lastFrameTimeMs) * 0.001) : 1 / 60;
+            lastFrameTimeMs = nowMs;
+
+            // 1. Update camera orientation (Mobile Gyroscope or Desktop Fallback)
+            if (deviceControls && hasDeviceOrientation) {
+                deviceControls.update();
+            } else if (camera) {
+                camera.rotation.order = 'YXZ';
+                camera.rotation.y = manualYaw;
+                camera.rotation.x = manualPitch;
+            }
+
+            // 2. Reticle Scanning Phase
+            if (isScanning && !isEnvironmentSpawned && cameraReady) {
+                if (grabGrayscaleVideoFrame()) {
+                    if (detectReticleInVideoFrame()) {
+                        reticleStableFrames++;
+                        if (reticleStableFrames >= 6) {
+                            spawnAREnvironment();
+                        }
+                    } else {
+                        reticleStableFrames = Math.max(0, reticleStableFrames - 1);
+                    }
+                }
+            }
+
+            // 3. Real-Time ZNCC + One-Euro XR Origin Ray Lock
+            if (isEnvironmentSpawned) {
+                updateXROriginTracking(nowSec);
+            }
+
+            // 4. Vertical Slingshot Power Meter Oscillation While Holding
+            if (isCharging && isGameActive && !isGameOver) {
+                currentPower += powerDirection * POWER_SWEEP_SPEED * dt;
+                if (currentPower >= 100) {
+                    currentPower = 100;
+                    powerDirection = -1;
+                } else if (currentPower <= 0) {
+                    currentPower = 0;
+                    powerDirection = 1;
+                }
+                const powerFill = document.getElementById('power-fill');
+                if (powerFill) {
+                    powerFill.style.height = currentPower.toFixed(1) + '%';
+                }
+                updateHoldRingProgress(currentPower, true);
+            }
+
+            // 5. Game Time 45-Second Countdown
+            if (uiPhase === 'gametime' && !isGameOver) {
+                roundTimeLeft -= dt;
+                const displaySec = Math.max(0, Math.ceil(roundTimeLeft));
+                if (displaySec !== lastDisplayedSecond) {
+                    lastDisplayedSecond = displaySec;
+                    updateTimerDisplay(displaySec);
+                }
+                if (roundTimeLeft <= 0) {
+                    roundTimeLeft = 0;
+                    updateTimerDisplay(0);
+                    showGameOverUI();
+                }
+            }
+
+            // 6. Frisbee Flight, Chain Rattle & Ambient Park Cloud Drift
+            updateFrisbeeFlight(dt);
+
+            if (chainRattleTimer > 0 && basketChainsGroup) {
+                chainRattleTimer = Math.max(0, chainRattleTimer - dt);
+                basketChainsGroup.rotation.z = Math.sin(nowSec * 42) * 0.14 * (chainRattleTimer / 0.45);
+            } else if (basketChainsGroup) {
+                basketChainsGroup.rotation.z = 0;
+            }
+
+            if (cloudsGroup) {
+                cloudsGroup.position.x = Math.sin(nowSec * 0.18) * 0.22;
+            }
+
+            // 7. Render 3D Scene
+            if (renderer && scene && camera) {
+                renderer.render(scene, camera);
+            }
+        }
+
+        // Start Everything Safely on Window Load
+        window.onload = function () {
+            try {
+                initThreeScene();
+                bindInteractionEvents();
+                requestAnimationFrame(animate);
+            } catch (err) {
+                console.error('Initialization error:', err);
+                showStatusToast('Error initializing 3D view: ' + err.message, 6000);
+            }
         };
     </script>
 </body>
