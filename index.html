@@ -456,8 +456,8 @@
     <div id="game-time-badge" class="corner-badge">
         <div class="time-left-label">TIME LEFT...</div>
         <div class="text-outline-wrapper timer-num-wrapper">
-            <span id="timer-value-bg" class="text-outline-bg timer-num-bg" aria-hidden="true">45</span>
-            <span id="timer-value-fg" class="text-outline-fg timer-num-fg">45</span>
+            <span id="timer-value-bg" class="text-outline-bg timer-num-bg" aria-hidden="true">10</span>
+            <span id="timer-value-fg" class="text-outline-fg timer-num-fg">10</span>
         </div>
     </div>
 
@@ -563,7 +563,8 @@
         // 1. GLOBAL GAME STATE & AUDIO MANAGER
         // ============================================================
         const ANCHOR_DEPTH = 2.65;
-        const ROUND_DURATION_SEC = 45;
+        const ROUND_DURATION_SEC = 10;
+        const COUNTDOWN_SPEED_MULTIPLIER = 0.5; // 0.5x original countdown speed
         const HIT_TOLERANCE = 8.5;
         const POWER_SWEEP_SPEED = 88; // Percent per second
 
@@ -583,13 +584,16 @@
         let lastDisplayedSecond = ROUND_DURATION_SEC;
         let tapHoldTimerId = null;
 
-        // Frisbee flight state
+        // Frisbee flight state (Cubic Bezier hyzer arc + brief landing settle for realistic depth)
         let frisbeeActive = false;
         let frisbeeWillScore = false;
         let frisbeeProgress = 0;
-        let frisbeeDuration = 0.9;
+        let frisbeeDuration = 1.05;
+        let frisbeeSettleTimer = 0;
+        let frisbeeSpinAngle = 0;
         const frisbeeStartLocal = new THREE.Vector3();
-        const frisbeeControlLocal = new THREE.Vector3();
+        const frisbeeCtrl1Local = new THREE.Vector3();
+        const frisbeeCtrl2Local = new THREE.Vector3();
         const frisbeeEndLocal = new THREE.Vector3();
         let chainRattleTimer = 0;
 
@@ -1010,9 +1014,14 @@
         const tmpCamWorldQuat = new THREE.Quaternion();
         const tmpTiltQuat = new THREE.Quaternion();
         const tmpTiltEuler = new THREE.Euler(0, 0, 0, 'XZY');
+        const tmpFlightTan = new THREE.Vector3();
+        const tmpFlightQuat = new THREE.Quaternion();
+        const tmpFlightEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+        const tmpSpinQuat = new THREE.Quaternion();
+        const UP_AXIS = new THREE.Vector3(0, 1, 0);
 
         // ============================================================
-        // 5. THREE.JS INITIALIZATION & 3D LAKE AQUITAINE PARK DIORAMA
+        // 5. THREE.JS SCENE & 3D HOLE-IN-THE-WALL DIORAMA
         // ============================================================
         function initThreeScene() {
             const container = document.getElementById('three-container');
@@ -1158,8 +1167,9 @@
         function getCameraBaseLocalPoint(pullFactor, outVec) {
             if (!camera || !worldAnchor || !xrOrigin) return outVec;
             xrOrigin.updateMatrixWorld(true);
-            const yCam = -0.33 - pullFactor * 0.04;
-            const zCam = -0.84 + pullFactor * 0.12;
+            // Closer foreground launch base accentuates optical foreshortening as the disc flies deep into the park
+            const yCam = -0.27 - pullFactor * 0.04;
+            const zCam = -0.60 + pullFactor * 0.10;
             tmpCamBaseVec.set(0, yCam, zCam);
             camera.localToWorld(tmpCamBaseVec);
             worldAnchor.worldToLocal(tmpCamBaseVec);
@@ -1406,15 +1416,15 @@
 
         // Crossed 3D grass tuft mesh instanced across the full occluder floor (skipping footpath & scoreboard pocket)
         function build3DGrassTufts(boxW, frontZ, backZ, floorY, pathCurve, pathHalfW, sbMaxX, sbBackZ, parentGroup) {
-            // Two crossed tapered grass blades per tuft instance
+            // Three crossed tapered grass blades per tuft instance (30% shorter grass length)
             const tuftGeom = new THREE.BufferGeometry();
             const verts = new Float32Array([
                 // Blade A
-                -0.011, 0, 0,   0.011, 0, 0,   0.0018, 0.048, 0.004,
+                -0.011, 0, 0,   0.011, 0, 0,   0.0018, 0.0336, 0.004,
                 // Blade B (crossed 65 deg)
-                -0.0055, 0, -0.010,   0.0055, 0, 0.010,  -0.0032, 0.044, -0.0038,
+                -0.0055, 0, -0.010,   0.0055, 0, 0.010,  -0.0032, 0.0308, -0.0038,
                 // Blade C (short side sprout)
-                -0.0075, 0, 0.005,   0.0075, 0, -0.005,   0.009, 0.035, 0.006
+                -0.0075, 0, 0.005,   0.0075, 0, -0.005,   0.009, 0.0245, 0.006
             ]);
             tuftGeom.setAttribute('position', new THREE.BufferAttribute(verts, 3));
             tuftGeom.computeVertexNormals();
@@ -1666,6 +1676,41 @@
             backShell.position.set(0, boxCenterY, -shellD);
             backShell.renderOrder = -10;
             occluderGroup.add(backShell);
+
+            // 3. Thin black border framing the front opening of the occluder box
+            const borderThick = Math.min(portalW, portalH) * 0.018;
+            const borderDepth = 0.014;
+            const borderMat = new THREE.MeshBasicMaterial({ color: 0x050505 });
+
+            const borderTop = new THREE.Mesh(
+                new THREE.BoxGeometry(portalW + borderThick * 2, borderThick, borderDepth),
+                borderMat
+            );
+            borderTop.position.set(0, portalH * 0.5 + borderThick * 0.5, 0.006);
+            borderTop.renderOrder = 2;
+
+            const borderBottom = new THREE.Mesh(
+                new THREE.BoxGeometry(portalW + borderThick * 2, borderThick, borderDepth),
+                borderMat
+            );
+            borderBottom.position.set(0, -portalH * 0.5 - borderThick * 0.5, 0.006);
+            borderBottom.renderOrder = 2;
+
+            const borderLeft = new THREE.Mesh(
+                new THREE.BoxGeometry(borderThick, portalH, borderDepth),
+                borderMat
+            );
+            borderLeft.position.set(-portalW * 0.5 - borderThick * 0.5, 0, 0.006);
+            borderLeft.renderOrder = 2;
+
+            const borderRight = new THREE.Mesh(
+                new THREE.BoxGeometry(borderThick, portalH, borderDepth),
+                borderMat
+            );
+            borderRight.position.set(portalW * 0.5 + borderThick * 0.5, 0, 0.006);
+            borderRight.renderOrder = 2;
+
+            occluderGroup.add(borderTop, borderBottom, borderLeft, borderRight);
 
             dioramaRootGroup.add(occluderGroup);
 
@@ -2138,7 +2183,7 @@
             worldAnchor.add(dioramaRootGroup);
         }
 
-        // Build Glossy 3D Frisbee Disc (Proportioned to the Blender-scale Disc Golf Basket)
+        // Build Glossy 3D Frisbee Disc (Proportioned to the Disc Golf Basket with Live Depth Shadows)
         function buildFrisbee() {
             frisbeeMesh = new THREE.Group();
 
@@ -2153,17 +2198,19 @@
                 metalness: 0.15
             });
 
-            const topPlate = new THREE.Mesh(new THREE.CylinderGeometry(0.082, 0.094, 0.014, 28), discMat);
-            const outerRim = new THREE.Mesh(new THREE.TorusGeometry(0.089, 0.010, 12, 28), rimMat);
+            const topPlate = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.078, 0.013, 28), discMat);
+            topPlate.castShadow = true;
+            const outerRim = new THREE.Mesh(new THREE.TorusGeometry(0.074, 0.009, 12, 28), rimMat);
             outerRim.rotation.x = Math.PI / 2;
             outerRim.position.y = -0.003;
+            outerRim.castShadow = true;
 
             const centerStamp = new THREE.Mesh(
-                new THREE.CircleGeometry(0.044, 20),
+                new THREE.CircleGeometry(0.036, 20),
                 new THREE.MeshBasicMaterial({ color: 0x74ed63 })
             );
             centerStamp.rotation.x = -Math.PI / 2;
-            centerStamp.position.y = 0.008;
+            centerStamp.position.y = 0.0075;
 
             frisbeeMesh.add(topPlate, outerRim, centerStamp);
             frisbeeMesh.traverse((child) => {
@@ -2171,7 +2218,7 @@
                     child.renderOrder = 5;
                 }
             });
-            frisbeeMesh.rotation.order = 'XZY';
+            frisbeeMesh.rotation.order = 'YXZ';
             frisbeeMesh.visible = false;
             worldAnchor.add(frisbeeMesh);
         }
@@ -2722,12 +2769,12 @@
                 worldAnchor.lookAt(tmpVecA);
             }
 
-            // Scale the 3D occluder box & environment to 2x the scannable image dimensions on screen
-            const DIORAMA_SIZE_MULTIPLIER = 2.0;
+            // Scale the 3D occluder box & environment 30% smaller than the previous 2.0x size (1.4x scannable footprint)
+            const DIORAMA_SIZE_MULTIPLIER = 1.4;
             const fovRad = THREE.MathUtils.degToRad(camera.fov);
             const visibleWorldH = 2 * ANCHOR_DEPTH * Math.tan(fovRad * 0.5);
             const unitsPerScreenPx = visibleWorldH / Math.max(window.innerHeight, 1);
-            const targetWorldH = Math.max(0.90, Math.min(5.2, screenH * unitsPerScreenPx * DIORAMA_SIZE_MULTIPLIER));
+            const targetWorldH = Math.max(0.63, Math.min(3.64, screenH * unitsPerScreenPx * DIORAMA_SIZE_MULTIPLIER));
             const anchorScale = targetWorldH / builtBoxH;
             worldAnchor.scale.setScalar(anchorScale);
 
@@ -2899,6 +2946,7 @@
             score = 0;
             update3DScoreboard(score);
             frisbeeActive = false;
+            frisbeeSettleTimer = 0;
             if (frisbeeMesh) {
                 frisbeeMesh.visible = false;
             }
@@ -2970,44 +3018,62 @@
             frisbeeWillScore = Math.abs(diff) <= HIT_TOLERANCE;
             frisbeeActive = true;
             frisbeeProgress = 0;
-            frisbeeDuration = frisbeeWillScore ? 0.85 : 0.92;
+            frisbeeSettleTimer = 0;
+            frisbeeSpinAngle = 0;
+            frisbeeDuration = frisbeeWillScore ? 1.02 : 1.08;
 
             // Launch seamlessly from the base of the live camera view through the portal opening
             getCameraBaseLocalPoint(powerPercent / 100, frisbeeStartLocal);
 
             if (frisbeeWillScore) {
-                // Smooth hyzer arc from the base of the camera view straight through the portal into the basket chains
                 frisbeeEndLocal.copy(basketTargetLocal);
-                frisbeeControlLocal.set(
-                    (frisbeeStartLocal.x + frisbeeEndLocal.x) * 0.5 - 0.12,
-                    Math.max(frisbeeStartLocal.y, frisbeeEndLocal.y) + 0.38,
-                    (frisbeeStartLocal.z + frisbeeEndLocal.z) * 0.5
-                );
             } else {
                 // Miss short or overshoot based on how far off the purple line was from the green tick (kept inside occluder box)
                 const missRatio = Math.max(-1, Math.min(1, diff / 45));
-                const maxSide = builtBoxW * 0.40;
-                const sideDrift = Math.max(-maxSide, Math.min(maxSide, (diff >= 0 ? 0.28 : -0.26) + (Math.random() - 0.5) * 0.10));
-                const endZ = Math.max(-builtBoxDepth + 0.14, Math.min(-0.24, basketTargetLocal.z - missRatio * (builtBoxDepth * 0.34)));
-                const endY = missRatio < 0 ? builtFloorY + 0.06 : builtFloorY + 0.22;
-                frisbeeEndLocal.set(sideDrift, endY, endZ);
-                frisbeeControlLocal.set(
-                    (frisbeeStartLocal.x + endXOr(sideDrift)) * 0.5,
-                    Math.max(frisbeeStartLocal.y, endY) + 0.34 + missRatio * 0.10,
-                    (frisbeeStartLocal.z + endZ) * 0.5
+                const maxSide = builtBoxW * 0.36;
+                const sideDrift = Math.max(
+                    -maxSide,
+                    Math.min(maxSide, (diff >= 0 ? 0.24 * builtBoxW : -0.22 * builtBoxW) + (Math.random() - 0.5) * 0.08)
                 );
+                const endZ = Math.max(
+                    -builtBoxDepth + 0.16,
+                    Math.min(-0.26, basketTargetLocal.z - missRatio * (builtBoxDepth * 0.32))
+                );
+                const endY = builtFloorY + 0.025;
+                frisbeeEndLocal.set(sideDrift, endY, endZ);
             }
+
+            // Cubic Bezier control points guide the disc cleanly through the thin black portal opening with realistic hyzer depth
+            const hyzerSwing = frisbeeWillScore ? 0.18 * builtBoxW : 0.08 * builtBoxW;
+            const entryX = THREE.MathUtils.clamp(
+                frisbeeStartLocal.x * 0.30 + frisbeeEndLocal.x * 0.70 + hyzerSwing,
+                -builtBoxW * 0.34,
+                builtBoxW * 0.34
+            );
+            const entryY = THREE.MathUtils.clamp(
+                Math.max(frisbeeStartLocal.y, frisbeeEndLocal.y) + 0.22 * builtBoxH,
+                -builtBoxH * 0.22,
+                builtBoxH * 0.33
+            );
+            const entryZ = Math.min(0.12, frisbeeStartLocal.z * 0.32);
+            frisbeeCtrl1Local.set(entryX, entryY, entryZ);
+
+            const apexX = THREE.MathUtils.clamp(
+                frisbeeEndLocal.x + (frisbeeWillScore ? 0.11 * builtBoxW : 0.04 * builtBoxW),
+                -builtBoxW * 0.38,
+                builtBoxW * 0.38
+            );
+            const apexY = Math.min(
+                builtBoxH * 0.36,
+                Math.max(frisbeeEndLocal.y + 0.22 * builtBoxH, entryY + 0.04)
+            );
+            const apexZ = (entryZ + frisbeeEndLocal.z) * 0.56;
+            frisbeeCtrl2Local.set(apexX, apexY, apexZ);
 
             if (frisbeeMesh) {
                 frisbeeMesh.position.copy(frisbeeStartLocal);
-                frisbeeMesh.rotation.order = 'XZY';
-                frisbeeMesh.rotation.set(0.14, 0, -0.18);
                 frisbeeMesh.visible = true;
             }
-        }
-
-        function endXOr(val) {
-            return val;
         }
 
         function updateFrisbeeFlight(dt, nowSec) {
@@ -3023,7 +3089,7 @@
                     worldAnchor.getWorldQuaternion(tmpAnchorInvQuat).invert();
                     camera.getWorldQuaternion(tmpCamWorldQuat);
                     frisbeeMesh.quaternion.copy(tmpAnchorInvQuat).multiply(tmpCamWorldQuat);
-                    tmpTiltEuler.set(0.26 + pullFactor * 0.16, nowSec * 5.0, -0.10, 'XZY');
+                    tmpTiltEuler.set(0.24 + pullFactor * 0.14, nowSec * 5.0, -0.12, 'XZY');
                     tmpTiltQuat.setFromEuler(tmpTiltEuler);
                     frisbeeMesh.quaternion.multiply(tmpTiltQuat);
 
@@ -3034,33 +3100,77 @@
                 return;
             }
 
+            // Brief arrival settle in the basket tray or on the grass confirms true 3D depth contact before hiding
+            if (frisbeeSettleTimer > 0) {
+                frisbeeSettleTimer -= dt;
+                if (frisbeeWillScore) {
+                    frisbeeMesh.position.y = Math.max(basketTargetLocal.y - 0.065, frisbeeMesh.position.y - dt * 0.28);
+                    frisbeeMesh.rotation.x *= 0.88;
+                    frisbeeMesh.rotation.z *= 0.88;
+                }
+                if (frisbeeSettleTimer <= 0) {
+                    frisbeeActive = false;
+                    frisbeeMesh.visible = false;
+                    if (!isGameOver) {
+                        moveGreenTargetTick();
+                    }
+                }
+                return;
+            }
+
             frisbeeProgress += dt / frisbeeDuration;
-            const t = Math.min(1, frisbeeProgress);
-            const inv = 1 - t;
+            const rawT = Math.min(1, frisbeeProgress);
+            // Aerodynamic ease-out: fast launch past camera lens, natural perspective deceleration deep in the park
+            const u = 1 - Math.pow(1 - rawT, 1.42);
+            const inv = 1 - u;
 
-            // Quadratic Bezier trajectory in worldAnchor local space
-            const x = inv * inv * frisbeeStartLocal.x + 2 * inv * t * frisbeeControlLocal.x + t * t * frisbeeEndLocal.x;
-            const y = inv * inv * frisbeeStartLocal.y + 2 * inv * t * frisbeeControlLocal.y + t * t * frisbeeEndLocal.y;
-            const z = inv * inv * frisbeeStartLocal.z + 2 * inv * t * frisbeeControlLocal.z + t * t * frisbeeEndLocal.z;
+            // Cubic Bezier position in worldAnchor local space
+            const b0 = inv * inv * inv;
+            const b1 = 3 * inv * inv * u;
+            const b2 = 3 * inv * u * u;
+            const b3 = u * u * u;
 
+            const x = b0 * frisbeeStartLocal.x + b1 * frisbeeCtrl1Local.x + b2 * frisbeeCtrl2Local.x + b3 * frisbeeEndLocal.x;
+            const y = b0 * frisbeeStartLocal.y + b1 * frisbeeCtrl1Local.y + b2 * frisbeeCtrl2Local.y + b3 * frisbeeEndLocal.y;
+            const z = b0 * frisbeeStartLocal.z + b1 * frisbeeCtrl1Local.z + b2 * frisbeeCtrl2Local.z + b3 * frisbeeEndLocal.z;
             frisbeeMesh.position.set(x, y, z);
-            frisbeeMesh.rotation.y += dt * 18.0;
-            frisbeeMesh.rotation.z = -0.22 * (1 - t);
+
+            // Cubic Bezier derivative tangent aligns pitch & hyzer bank to the 3D flight path
+            const d0 = 3 * inv * inv;
+            const d1 = 6 * inv * u;
+            const d2 = 3 * u * u;
+            tmpFlightTan.set(
+                d0 * (frisbeeCtrl1Local.x - frisbeeStartLocal.x) + d1 * (frisbeeCtrl2Local.x - frisbeeCtrl1Local.x) + d2 * (frisbeeEndLocal.x - frisbeeCtrl2Local.x),
+                d0 * (frisbeeCtrl1Local.y - frisbeeStartLocal.y) + d1 * (frisbeeCtrl2Local.y - frisbeeCtrl1Local.y) + d2 * (frisbeeEndLocal.y - frisbeeCtrl2Local.y),
+                d0 * (frisbeeCtrl1Local.z - frisbeeStartLocal.z) + d1 * (frisbeeCtrl2Local.z - frisbeeCtrl1Local.z) + d2 * (frisbeeEndLocal.z - frisbeeCtrl2Local.z)
+            );
+
+            if (tmpFlightTan.lengthSq() > 1e-6) {
+                tmpFlightTan.normalize();
+                const yaw = Math.atan2(-tmpFlightTan.x, -tmpFlightTan.z);
+                const horiz = Math.hypot(tmpFlightTan.x, tmpFlightTan.z);
+                const climbPitch = Math.atan2(tmpFlightTan.y, Math.max(1e-4, horiz));
+                const discPitch = THREE.MathUtils.clamp(climbPitch * 0.58 + 0.08 * (1 - rawT), -0.35, 0.32);
+                const hyzerBank = -0.28 * (1 - rawT) - 0.05 * rawT;
+
+                frisbeeSpinAngle += dt * (22.0 - 6.0 * rawT);
+                tmpFlightEuler.set(discPitch, yaw, hyzerBank, 'YXZ');
+                tmpFlightQuat.setFromEuler(tmpFlightEuler);
+                tmpSpinQuat.setFromAxisAngle(UP_AXIS, frisbeeSpinAngle);
+                frisbeeMesh.quaternion.copy(tmpFlightQuat).multiply(tmpSpinQuat);
+            }
 
             if (frisbeeProgress >= 1) {
-                frisbeeActive = false;
-                frisbeeMesh.visible = false;
-
+                frisbeeSettleTimer = 0.22;
                 if (frisbeeWillScore && !isGameOver) {
                     score += 1;
                     update3DScoreboard(score);
                     chainRattleTimer = 0.45;
                     triggerScorePopup();
-                }
-
-                // Shift green target tick to a fresh position for the next throw
-                if (!isGameOver) {
-                    moveGreenTargetTick();
+                } else {
+                    // Flatten disc onto the grass on a miss
+                    tmpFlightEuler.set(0, 0, 0, 'YXZ');
+                    frisbeeMesh.quaternion.setFromEuler(tmpFlightEuler);
                 }
             }
         }
@@ -3270,9 +3380,9 @@
                 updateHoldRingProgress(currentPower, true);
             }
 
-            // 5. Game Time 45-Second Countdown
+            // 5. Game Time 10-Second Countdown (Running at 0.5x Original Speed)
             if (uiPhase === 'gametime' && !isGameOver) {
-                roundTimeLeft -= dt;
+                roundTimeLeft -= dt * COUNTDOWN_SPEED_MULTIPLIER;
                 const displaySec = Math.max(0, Math.ceil(roundTimeLeft));
                 if (displaySec !== lastDisplayedSecond) {
                     lastDisplayedSecond = displaySec;
