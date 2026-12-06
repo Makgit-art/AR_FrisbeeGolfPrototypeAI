@@ -564,7 +564,7 @@
         // ============================================================
         const ANCHOR_DEPTH = 2.65;
         const ROUND_DURATION_SEC = 10;
-        const COUNTDOWN_SPEED_MULTIPLIER = 0.5; // 0.5x original countdown speed
+        const COUNTDOWN_SPEED_MULTIPLIER = 0.475; // 5% slower than 0.5x speed (0.475x original countdown speed)
         const HIT_TOLERANCE = 8.5;
         const POWER_SWEEP_SPEED = 88; // Percent per second
 
@@ -3863,7 +3863,7 @@
                 updateHoldRingProgress(currentPower, true);
             }
 
-            // 5. Game Time 10-Second Countdown (Running at 0.5x Original Speed)
+            // 5. Game Time 10-Second Countdown (Running at 0.475x Original Speed — 5% Slower)
             if (uiPhase === 'gametime' && !isGameOver) {
                 roundTimeLeft -= dt * COUNTDOWN_SPEED_MULTIPLIER;
                 const displaySec = Math.max(0, Math.ceil(roundTimeLeft));
