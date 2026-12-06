@@ -2096,25 +2096,28 @@
             binInterior.position.y = binH + 0.010 * W;
 
             binGroup.add(padMesh, binBody, binRingTop, binRingMid, binInterior);
-            binGroup.position.set(0.11 * boxW, floorY, zAt(0.33));
+            binGroup.position.set(0.11 * boxW, floorY, zAt(0.32));
             interiorGroup.add(binGroup);
 
-            // 6. Purple-Topped 3D Disc Golf Basket
+            // 6. Purple-Topped 3D Disc Golf Basket (5% Larger with Vibrant Purple Band)
             basketGroup = new THREE.Group();
             const poleMat = new THREE.MeshStandardMaterial({ color: 0x56606d, metalness: 0.65, roughness: 0.35 });
             const purpleBandMat = new THREE.MeshStandardMaterial({
-                color: 0x6f4ee6,
-                roughness: 0.34,
-                metalness: 0.18,
+                color: 0x9b2cff,
+                emissive: 0x6f14e8,
+                emissiveIntensity: 0.38,
+                roughness: 0.24,
+                metalness: 0.08,
                 side: THREE.DoubleSide
             });
             const trayMat = new THREE.MeshStandardMaterial({ color: 0x8992a0, metalness: 0.62, roughness: 0.36 });
             const chainMat = new THREE.MeshStandardMaterial({ color: 0xe6edf4, metalness: 0.85, roughness: 0.22 });
 
+            const basketScale = 1.05;
             const bH = 0.22 * W;
             const bR = 0.065 * W;
-            builtBasketH = bH;
-            builtBasketR = bR;
+            builtBasketH = bH * basketScale;
+            builtBasketR = bR * basketScale;
             const baseDisk = new THREE.Mesh(new THREE.CylinderGeometry(bR * 0.62, bR * 0.72, 0.010 * W, 16), poleMat);
             baseDisk.position.y = 0.005 * W;
             const centerPole = new THREE.Mesh(new THREE.CylinderGeometry(0.0065 * W, 0.0065 * W, bH, 12), poleMat);
@@ -2159,10 +2162,10 @@
             const basketX = -0.17 * boxW;
             const basketZ = zAt(0.51);
             basketGroup.position.set(basketX, floorY, basketZ);
+            basketGroup.scale.setScalar(basketScale);
             interiorGroup.add(basketGroup);
 
-            basketTargetLocal.set(basketX, floorY + bH * 0.72, basketZ);
-
+            basketTargetLocal.set(basketX, floorY + builtBasketH * 0.72, basketZ);
             // 7. Front-Left Magenta-Plum Scoreboard Block with Pale Pink Top
             const scoreboardGroup = new THREE.Group();
             const sbTex = createScoreboardTexture(score);
@@ -2201,30 +2204,27 @@
             );
             interiorGroup.add(scoreboardGroup);
 
-            // Ensure all interior meshes render strictly AFTER the occluder depth mask (-10)
-            interiorGroup.traverse((child) => {
-                if (child.isMesh) {
-                    child.renderOrder = 1;
-                }
-            });
-
             dioramaRootGroup.add(interiorGroup);
             worldAnchor.add(dioramaRootGroup);
         }
 
-        // Build Glossy 3D Frisbee Disc (Proportioned to the Disc Golf Basket with Live Depth Shadows)
+        // Build High-Visibility Vibrant 3D Frisbee Disc (Proportioned to the Disc Golf Basket with Live Depth Shadows)
         function buildFrisbee() {
             frisbeeMesh = new THREE.Group();
 
             const discMat = new THREE.MeshStandardMaterial({
-                color: 0xff3b9a,
-                roughness: 0.18,
-                metalness: 0.12
+                color: 0xff1493,
+                emissive: 0xff0080,
+                emissiveIntensity: 0.58,
+                roughness: 0.16,
+                metalness: 0.05
             });
             const rimMat = new THREE.MeshStandardMaterial({
-                color: 0xffffff,
-                roughness: 0.25,
-                metalness: 0.15
+                color: 0xffe600,
+                emissive: 0xffd000,
+                emissiveIntensity: 0.52,
+                roughness: 0.20,
+                metalness: 0.05
             });
 
             const topPlate = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.078, 0.013, 28), discMat);
@@ -2234,14 +2234,21 @@
             outerRim.position.y = -0.003;
             outerRim.castShadow = true;
 
+            const centerRing = new THREE.Mesh(
+                new THREE.RingGeometry(0.030, 0.042, 24),
+                new THREE.MeshBasicMaterial({ color: 0xffffff })
+            );
+            centerRing.rotation.x = -Math.PI / 2;
+            centerRing.position.y = 0.0073;
+
             const centerStamp = new THREE.Mesh(
-                new THREE.CircleGeometry(0.036, 20),
-                new THREE.MeshBasicMaterial({ color: 0x74ed63 })
+                new THREE.CircleGeometry(0.030, 24),
+                new THREE.MeshBasicMaterial({ color: 0x00f5ff })
             );
             centerStamp.rotation.x = -Math.PI / 2;
-            centerStamp.position.y = 0.0075;
+            centerStamp.position.y = 0.0076;
 
-            frisbeeMesh.add(topPlate, outerRim, centerStamp);
+            frisbeeMesh.add(topPlate, outerRim, centerRing, centerStamp);
             frisbeeMesh.traverse((child) => {
                 if (child.isMesh) {
                     child.renderOrder = 5;
