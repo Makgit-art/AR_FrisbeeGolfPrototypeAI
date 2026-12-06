@@ -3923,11 +3923,17 @@
                 currentPower = 0;
                 powerDirection = 1;
                 updateHoldRingProgress(0, true);
-                if (frisbeeMesh && isEnvironmentSpawned) {
-                    const { launchScale } = computeFrisbeePerspectiveScales();
-                    frisbeeMesh.scale.setScalar(launchScale);
-                    getCameraBaseLocalPoint(0, frisbeeMesh.position);
-                    frisbeeMesh.visible = true;
+                if (isEnvironmentSpawned) {
+                    const verticalSlider = document.getElementById('vertical-power-slider');
+                    if (verticalSlider) {
+                        verticalSlider.style.display = 'flex';
+                    }
+                    if (frisbeeMesh) {
+                        const { launchScale } = computeFrisbeePerspectiveScales();
+                        frisbeeMesh.scale.setScalar(launchScale);
+                        getCameraBaseLocalPoint(0, frisbeeMesh.position);
+                        frisbeeMesh.visible = true;
+                    }
                 }
             };
 
