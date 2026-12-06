@@ -7,6 +7,7 @@
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/DeviceOrientationControls.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.min.js"></script>
     <style>
         @import url('https://fonts.googleapis.com/css2?family=Nunito:wght@500;700;800&family=Shrikhand&display=swap');
 
@@ -603,7 +604,71 @@
         // Mobile autoplay recovery state for .wav audio assets
         let pendingAudioMode = null; // null | 'browsing' | 'gametime'
         let audioCtx = null;
+        let pointSynth = null;
         const audioGainNodes = new WeakMap();
+
+        // Synthesize a crisp classic video-game point chime (Tone.js primary + Web Audio API fallback)
+        function playPointScoredSound() {
+            if (typeof Tone !== 'undefined') {
+                try {
+                    if (Tone.context && Tone.context.state !== 'running') {
+                        Tone.start().catch(() => {});
+                    }
+                    if (!pointSynth) {
+                        pointSynth = new Tone.PolySynth(Tone.Synth, {
+                            oscillator: { type: 'square4' },
+                            envelope: {
+                                attack: 0.005,
+                                decay: 0.14,
+                                sustain: 0.08,
+                                release: 0.22
+                            }
+                        }).toDestination();
+                        pointSynth.volume.value = -9;
+                    }
+                    const now = Tone.now();
+                    // Classic upbeat arcade point chime (B5 -> E6 with subtle octave sparkle)
+                    pointSynth.triggerAttackRelease('B5', '16n', now, 0.9);
+                    pointSynth.triggerAttackRelease('E6', '8n', now + 0.075, 1.0);
+                    pointSynth.triggerAttackRelease('B6', '16n', now + 0.085, 0.35);
+                    return;
+                } catch (e) {
+                    // Fall through to native Web Audio API synthesizer
+                }
+            }
+
+            try {
+                const AudioCtxClass = window.AudioContext || window.webkitAudioContext;
+                if (!AudioCtxClass) return;
+                if (!audioCtx) {
+                    audioCtx = new AudioCtxClass();
+                }
+                if (audioCtx.state === 'suspended') {
+                    audioCtx.resume().catch(() => {});
+                }
+                const now = audioCtx.currentTime;
+                const notes = [
+                    { freq: 987.77, start: 0.0, dur: 0.085, peak: 0.22 },   // B5
+                    { freq: 1318.51, start: 0.075, dur: 0.24, peak: 0.25 }, // E6
+                    { freq: 1975.53, start: 0.085, dur: 0.16, peak: 0.09 }   // B6 sparkle
+                ];
+                notes.forEach((n) => {
+                    const osc = audioCtx.createOscillator();
+                    const gain = audioCtx.createGain();
+                    osc.type = 'square';
+                    osc.frequency.setValueAtTime(n.freq, now + n.start);
+                    gain.gain.setValueAtTime(0.0001, now + n.start);
+                    gain.gain.exponentialRampToValueAtTime(n.peak, now + n.start + 0.008);
+                    gain.gain.exponentialRampToValueAtTime(0.0001, now + n.start + n.dur);
+                    osc.connect(gain);
+                    gain.connect(audioCtx.destination);
+                    osc.start(now + n.start);
+                    osc.stop(now + n.start + n.dur + 0.02);
+                });
+            } catch (e) {
+                // Ignore synthesis errors on restricted audio contexts
+            }
+        }
 
         // Apply Web Audio API GainNode boost (> 1.0) safely on HTTP(S) origins
         function ensureVoiceoverBoostNode(el, gainValue) {
@@ -658,6 +723,13 @@
             // Initialize and unlock Web Audio API +2% gain boost during Start Game gesture
             ensureVoiceoverBoostNode(calmNarrator, 1.02);
             ensureVoiceoverBoostNode(gameTimeVO, 1.02);
+            if (typeof Tone !== 'undefined') {
+                try {
+                    Tone.start().catch(() => {});
+                } catch (e) {
+                    // Ignore Tone unlock errors before gesture
+                }
+            }
 
             const tracks = Object.values(getAudioElements());
             tracks.forEach((el) => {
@@ -751,6 +823,13 @@
         function retryPendingAudio() {
             if (audioCtx && audioCtx.state === 'suspended') {
                 audioCtx.resume().catch(() => {});
+            }
+            if (typeof Tone !== 'undefined' && Tone.context && Tone.context.state !== 'running') {
+                try {
+                    Tone.start().catch(() => {});
+                } catch (e) {
+                    // Ignore Tone resume errors
+                }
             }
             if (!pendingAudioMode) return;
             const mode = pendingAudioMode;
@@ -3746,6 +3825,7 @@
                     update3DScoreboard(score);
                     chainRattleTimer = 0.45;
                     triggerScorePopup();
+                    playPointScoredSound();
                 } else {
                     // Flatten disc onto the grass on a miss
                     tmpFlightEuler.set(0, 0, 0, 'YXZ');
