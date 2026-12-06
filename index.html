@@ -591,6 +591,9 @@
         let frisbeeDuration = 1.05;
         let frisbeeSettleTimer = 0;
         let frisbeeSpinAngle = 0;
+        const FRISBEE_BASE_RADIUS = 0.083;
+        let frisbeeLaunchScale = 0.55;
+        let frisbeeTargetScale = 0.25;
         const frisbeeStartLocal = new THREE.Vector3();
         const frisbeeCtrl1Local = new THREE.Vector3();
         const frisbeeCtrl2Local = new THREE.Vector3();
@@ -959,6 +962,8 @@
         let builtBoxH = 1.60;
         let builtBoxDepth = 1.68;
         let builtFloorY = -0.66;
+        let builtBasketR = 0.055;
+        let builtBasketH = 0.185;
         let detectedReticleRadiusPx = 0; // Measured outer radius of scannable image in tracker pixels
         let detectedReticleFrames = 0;
 
@@ -1177,28 +1182,50 @@
             return outVec;
         }
 
-        // High-detail dappled spring grass texture matching topview_2.jpg & 45-degree renders
+        // Compute foreground camera-base scale and basket-proportioned diorama scale for believable flight depth
+        function computeFrisbeePerspectiveScales() {
+            const anchorScale = (worldAnchor && worldAnchor.scale && worldAnchor.scale.x > 0.05)
+                ? worldAnchor.scale.x
+                : 1.0;
+
+            // Match real-world disc-to-basket proportions (~38% of basket diameter) so the disc fits cleanly in the basket
+            const dioramaRadius = builtBasketR * 0.38;
+            const targetScale = dioramaRadius / FRISBEE_BASE_RADIUS;
+
+            // Keep a natural handheld size at the camera base while always tapering smoothly down toward the diorama
+            const foregroundLocalRadius = 0.046 / anchorScale;
+            const rawLaunchScale = foregroundLocalRadius / FRISBEE_BASE_RADIUS;
+            const launchScale = THREE.MathUtils.clamp(rawLaunchScale, targetScale * 1.15, targetScale * 2.65);
+
+            return { launchScale, targetScale };
+        }
+
+        // High-contrast sunlit speckled grass texture matching the Blender diorama ground
         function createGrassTexture() {
             const c = document.createElement('canvas');
             c.width = 512;
             c.height = 512;
             const ctx = c.getContext('2d');
-            ctx.fillStyle = '#53942E';
+
+            // Rich spring-green base coat with subtle dappled lawn patches
+            ctx.fillStyle = '#5FA335';
             ctx.fillRect(0, 0, 512, 512);
 
-            let seed = 4219;
+            let seed = 4159;
             const rand = () => {
                 seed = (seed * 16807) % 2147483647;
                 return (seed - 1) / 2147483646;
             };
 
-            // Soft mossy base blotches
-            for (let i = 0; i < 320; i++) {
-                ctx.fillStyle = rand() > 0.45 ? 'rgba(130, 198, 76, 0.35)' : 'rgba(34, 82, 18, 0.32)';
+            const patchPalette = ['#478524', '#6BB33D', '#83C853', '#3C751D', '#9AD76B'];
+            for (let i = 0; i < 420; i++) {
+                ctx.fillStyle = patchPalette[Math.floor(rand() * patchPalette.length)];
+                ctx.globalAlpha = 0.28 + rand() * 0.22;
                 ctx.beginPath();
-                ctx.arc(rand() * 512, rand() * 512, 8 + rand() * 20, 0, Math.PI * 2);
+                ctx.arc(rand() * 512, rand() * 512, 10 + rand() * 26, 0, Math.PI * 2);
                 ctx.fill();
             }
+            ctx.globalAlpha = 1.0;
 
             // Crisp dense grass blade speckles with pale sunlit tips
             const palette = ['#265713', '#35721C', '#4D9129', '#6FB53F', '#9AD464', '#C6E89A', '#E6F5CA'];
@@ -2086,6 +2113,8 @@
 
             const bH = 0.22 * W;
             const bR = 0.065 * W;
+            builtBasketH = bH;
+            builtBasketR = bR;
             const baseDisk = new THREE.Mesh(new THREE.CylinderGeometry(bR * 0.62, bR * 0.72, 0.010 * W, 16), poleMat);
             baseDisk.position.y = 0.005 * W;
             const centerPole = new THREE.Mesh(new THREE.CylinderGeometry(0.0065 * W, 0.0065 * W, bH, 12), poleMat);
@@ -3022,6 +3051,10 @@
             frisbeeSpinAngle = 0;
             frisbeeDuration = frisbeeWillScore ? 1.02 : 1.08;
 
+            const { launchScale, targetScale } = computeFrisbeePerspectiveScales();
+            frisbeeLaunchScale = launchScale;
+            frisbeeTargetScale = targetScale;
+
             // Launch seamlessly from the base of the live camera view through the portal opening
             getCameraBaseLocalPoint(powerPercent / 100, frisbeeStartLocal);
 
@@ -3039,7 +3072,7 @@
                     -builtBoxDepth + 0.16,
                     Math.min(-0.26, basketTargetLocal.z - missRatio * (builtBoxDepth * 0.32))
                 );
-                const endY = builtFloorY + 0.025;
+                const endY = builtFloorY + 0.012;
                 frisbeeEndLocal.set(sideDrift, endY, endZ);
             }
 
@@ -3051,9 +3084,9 @@
                 builtBoxW * 0.34
             );
             const entryY = THREE.MathUtils.clamp(
-                Math.max(frisbeeStartLocal.y, frisbeeEndLocal.y) + 0.22 * builtBoxH,
+                Math.max(frisbeeStartLocal.y, frisbeeEndLocal.y) + 0.20 * builtBoxH,
                 -builtBoxH * 0.22,
-                builtBoxH * 0.33
+                builtBoxH * 0.30
             );
             const entryZ = Math.min(0.12, frisbeeStartLocal.z * 0.32);
             frisbeeCtrl1Local.set(entryX, entryY, entryZ);
@@ -3064,14 +3097,15 @@
                 builtBoxW * 0.38
             );
             const apexY = Math.min(
-                builtBoxH * 0.36,
-                Math.max(frisbeeEndLocal.y + 0.22 * builtBoxH, entryY + 0.04)
+                builtBoxH * 0.34,
+                Math.max(frisbeeEndLocal.y + 0.20 * builtBoxH, entryY + 0.04)
             );
             const apexZ = (entryZ + frisbeeEndLocal.z) * 0.56;
             frisbeeCtrl2Local.set(apexX, apexY, apexZ);
 
             if (frisbeeMesh) {
                 frisbeeMesh.position.copy(frisbeeStartLocal);
+                frisbeeMesh.scale.setScalar(frisbeeLaunchScale);
                 frisbeeMesh.visible = true;
             }
         }
@@ -3083,6 +3117,8 @@
             if (!frisbeeActive) {
                 if (isCharging && isEnvironmentSpawned && isGameActive && !isGameOver) {
                     const pullFactor = currentPower / 100;
+                    const { launchScale } = computeFrisbeePerspectiveScales();
+                    frisbeeMesh.scale.setScalar(launchScale * (1.0 + pullFactor * 0.06));
                     getCameraBaseLocalPoint(pullFactor, frisbeeMesh.position);
 
                     // Align frisbee to the camera view with subtle pull-back tilt and spin
@@ -3103,10 +3139,12 @@
             // Brief arrival settle in the basket tray or on the grass confirms true 3D depth contact before hiding
             if (frisbeeSettleTimer > 0) {
                 frisbeeSettleTimer -= dt;
+                frisbeeMesh.scale.setScalar(frisbeeTargetScale);
                 if (frisbeeWillScore) {
-                    frisbeeMesh.position.y = Math.max(basketTargetLocal.y - 0.065, frisbeeMesh.position.y - dt * 0.28);
-                    frisbeeMesh.rotation.x *= 0.88;
-                    frisbeeMesh.rotation.z *= 0.88;
+                    const trayRestY = builtFloorY + builtBasketH * 0.42;
+                    frisbeeMesh.position.y = Math.max(trayRestY, frisbeeMesh.position.y - dt * 0.24);
+                    frisbeeMesh.rotation.x *= 0.86;
+                    frisbeeMesh.rotation.z *= 0.86;
                 }
                 if (frisbeeSettleTimer <= 0) {
                     frisbeeActive = false;
@@ -3135,6 +3173,13 @@
             const z = b0 * frisbeeStartLocal.z + b1 * frisbeeCtrl1Local.z + b2 * frisbeeCtrl2Local.z + b3 * frisbeeEndLocal.z;
             frisbeeMesh.position.set(x, y, z);
 
+            // Depth-coupled perspective scaling smoothly tapers the frisbee from foreground hand size to exact basket scale
+            const zSpan = Math.max(0.25, frisbeeStartLocal.z - frisbeeEndLocal.z);
+            const depthProgress = THREE.MathUtils.clamp((frisbeeStartLocal.z - z) / zSpan, 0, 1);
+            const perspectiveScaleT = Math.pow(depthProgress, 0.78);
+            const currentDiscScale = THREE.MathUtils.lerp(frisbeeLaunchScale, frisbeeTargetScale, perspectiveScaleT);
+            frisbeeMesh.scale.setScalar(currentDiscScale);
+
             // Cubic Bezier derivative tangent aligns pitch & hyzer bank to the 3D flight path
             const d0 = 3 * inv * inv;
             const d1 = 6 * inv * u;
@@ -3162,6 +3207,7 @@
 
             if (frisbeeProgress >= 1) {
                 frisbeeSettleTimer = 0.22;
+                frisbeeMesh.scale.setScalar(frisbeeTargetScale);
                 if (frisbeeWillScore && !isGameOver) {
                     score += 1;
                     update3DScoreboard(score);
@@ -3265,6 +3311,8 @@
                 powerDirection = 1;
                 updateHoldRingProgress(0, true);
                 if (frisbeeMesh && isEnvironmentSpawned) {
+                    const { launchScale } = computeFrisbeePerspectiveScales();
+                    frisbeeMesh.scale.setScalar(launchScale);
                     getCameraBaseLocalPoint(0, frisbeeMesh.position);
                     frisbeeMesh.visible = true;
                 }
