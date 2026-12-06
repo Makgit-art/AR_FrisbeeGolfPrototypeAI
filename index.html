@@ -798,7 +798,7 @@
 
         // Refined Velocity-Gated One-Euro Filter: freezes stationary micro-jitter while opening cutoff rapidly during motion
         class OneEuroFilter {
-            constructor(minCutoff = 0.35, beta = 12.0, dCutoff = 1.1, deadband = 0.0, maxStep = Infinity) {
+            constructor(minCutoff = 0.25, beta = 6.0, dCutoff = 1.0, deadband = 0.0, maxStep = Infinity) {
                 this.minCutoff = minCutoff;
                 this.beta = beta;
                 this.dCutoff = dCutoff;
@@ -811,6 +811,9 @@
             alpha(cutoff, dt) {
                 const tau = 1.0 / (2.0 * Math.PI * Math.max(cutoff, 1e-4));
                 return 1.0 / (1.0 + tau / Math.max(dt, 1e-4));
+            }
+            getSpeed() {
+                return this.dxFilter.initialized ? this.dxFilter.s : 0;
             }
             filter(value, timestampSec) {
                 if (this.lastTime === null || !this.xFilter.initialized) {
@@ -829,19 +832,18 @@
                     delta = Math.sign(delta) * this.maxStep;
                 }
 
-                // Velocity-gated C1 cubic deadzone: active only at rest, smoothly vanishes during deliberate motion
+                // Velocity-gated deadband trims micro-noise at rest without adding lag during motion
                 const prevSpeed = Math.abs(this.dxFilter.initialized ? this.dxFilter.s : 0);
                 const effDeadband = this.deadband > 0
-                    ? this.deadband / (1.0 + prevSpeed * 28.0)
+                    ? this.deadband / (1.0 + prevSpeed * 24.0)
                     : 0;
 
                 if (effDeadband > 0) {
                     const absD = Math.abs(delta);
                     if (absD < effDeadband) {
-                        const r = absD / effDeadband;
-                        delta *= r * r * r * 0.25;
+                        delta = 0;
                     } else {
-                        delta = Math.sign(delta) * (absD - effDeadband * 0.75);
+                        delta = Math.sign(delta) * (absD - effDeadband);
                     }
                 }
 
@@ -858,22 +860,27 @@
             }
         }
 
-        // Low-Latency Spherical One-Euro Filter for Mobile Gyroscope Quaternions
+        // Hysteresis-Locked Spherical One-Euro Filter for Mobile Gyroscope Quaternions (Zero Stationary Tremor)
         class QuatOneEuroFilter {
-            constructor(minCutoff = 0.85, beta = 7.5, dCutoff = 1.2, deadbandRad = 0.0014) {
+            constructor(minCutoff = 0.35, beta = 2.2, dCutoff = 1.0, exitAngleRad = 0.0075) {
                 this.minCutoff = minCutoff;
                 this.beta = beta;
                 this.dCutoff = dCutoff;
-                this.deadbandRad = deadbandRad;
+                this.exitAngleRad = exitAngleRad; // ~0.43 deg hysteresis threshold to break stationary lock
                 this.speedFilter = new LowPassFilter(1.0);
                 this.filteredQ = new THREE.Quaternion();
                 this.lastRawQ = new THREE.Quaternion();
                 this.initialized = false;
                 this.lastTime = null;
+                this.isSettled = true;
+                this.settleTimer = 0;
             }
             alpha(cutoff, dt) {
                 const tau = 1.0 / (2.0 * Math.PI * Math.max(cutoff, 1e-4));
                 return 1.0 / (1.0 + tau / Math.max(dt, 1e-4));
+            }
+            getAngularSpeed() {
+                return this.speedFilter.initialized ? this.speedFilter.s : 0;
             }
             filter(rawQ, timestampSec) {
                 if (!this.initialized) {
@@ -882,6 +889,8 @@
                     this.speedFilter.filter(0, 1.0);
                     this.lastTime = timestampSec;
                     this.initialized = true;
+                    this.isSettled = true;
+                    this.settleTimer = 0;
                     return this.filteredQ;
                 }
                 const dt = Math.min(0.1, Math.max(timestampSec - this.lastTime, 1 / 240));
@@ -893,7 +902,7 @@
                     targetQ.set(-targetQ.x, -targetQ.y, -targetQ.z, -targetQ.w);
                 }
 
-                // Guard against asynchronous 30Hz/60Hz/120Hz IMU duplicate samples slamming speed to zero
+                // Guard against asynchronous IMU duplicate samples slamming angular speed to zero
                 const dotLastRaw = Math.min(1.0, Math.abs(this.lastRawQ.dot(targetQ)));
                 let smoothSpeed = this.speedFilter.initialized ? this.speedFilter.s : 0;
                 if (dotLastRaw < 0.99999995) {
@@ -901,22 +910,34 @@
                     this.lastRawQ.copy(targetQ);
                     smoothSpeed = this.speedFilter.filter(angularSpeed, this.alpha(this.dCutoff, dt));
                 } else {
-                    smoothSpeed = this.speedFilter.filter(smoothSpeed * 0.78, this.alpha(this.dCutoff, dt));
+                    smoothSpeed = this.speedFilter.filter(smoothSpeed * 0.72, this.alpha(this.dCutoff, dt));
                 }
 
                 const dotErr = Math.min(1.0, Math.abs(this.filteredQ.dot(targetQ)));
                 const errAngle = 2.0 * Math.acos(dotErr);
 
-                const cutoff = this.minCutoff + this.beta * smoothSpeed;
-                let a = this.alpha(cutoff, dt);
-
-                // Velocity-gated angular deadzone removes stationary hand tremor without introducing pan lag
-                const effDeadband = this.deadbandRad / (1.0 + smoothSpeed * 8.0);
-                if (effDeadband > 0 && errAngle < effDeadband) {
-                    const r = errAngle / effDeadband;
-                    a *= r * r * r * 0.25;
+                // Schmitt-trigger stationary lock: freeze quaternion completely when hand tremor stays below threshold
+                if (this.isSettled) {
+                    if (errAngle < this.exitAngleRad && smoothSpeed < 0.06) {
+                        return this.filteredQ;
+                    }
+                    this.isSettled = false;
+                    this.settleTimer = 0;
+                } else {
+                    if (errAngle < this.exitAngleRad * 0.45 && smoothSpeed < 0.018) {
+                        this.settleTimer += dt;
+                        if (this.settleTimer >= 0.14) {
+                            this.isSettled = true;
+                            this.settleTimer = 0;
+                            return this.filteredQ;
+                        }
+                    } else {
+                        this.settleTimer = 0;
+                    }
                 }
 
+                const cutoff = this.minCutoff + this.beta * smoothSpeed;
+                const a = this.alpha(cutoff, dt);
                 this.filteredQ.slerp(targetQ, Math.min(1.0, Math.max(0.0, a)));
                 this.filteredQ.normalize();
                 return this.filteredQ;
@@ -931,6 +952,8 @@
                 }
                 this.speedFilter.reset(0);
                 this.lastTime = null;
+                this.isSettled = true;
+                this.settleTimer = 0;
             }
         }
 
@@ -1017,26 +1040,29 @@
         let missedVisualFrames = 0;
         let pendingOutlierCount = 0;
         let reacquireScaleIndex = 0;
+        let currentPyramidLevel = 0;
 
-        // Timestamped gyro quaternion ring buffer for latency-compensated XR Origin unprojection
+        // Hysteresis stationary pose lock (holds occluder box 100% still at rest, breaks smoothly on real motion)
+        let isTrackerSettled = true;
+        let trackerSettleTimer = 0;
+        let lockedU = 0.5;
+        let lockedV = 0.5;
+        let lockedLogScale = 0.0;
+        let lastVisualFrameSec = 0;
+
+        // Timestamped gyro quaternion ring buffer for adaptive latency-compensated XR Origin unprojection
         const GYRO_HISTORY_SIZE = 28;
         const gyroHistory = [];
 
-        // Decoupled world-space cameraOffset target & damped velocity bridge between 30Hz video ticks
+        // Single-stage world-space cameraOffset target (no velocity extrapolation feedback)
         const targetCameraOffsetPos = new THREE.Vector3();
-        const prevTargetCameraOffsetPos = new THREE.Vector3();
-        const cameraOffsetVel = new THREE.Vector3();
-        let lastVisualSolveTime = 0;
         let hasCameraOffsetTarget = false;
 
-        // Velocity-gated One-Euro Filters: symmetric log(scale) + fast UV + smooth 3D XR Origin cameraOffset
-        const uEuroFilter = new OneEuroFilter(0.42, 22.0, 1.2, 0.0010, 0.14);
-        const vEuroFilter = new OneEuroFilter(0.42, 22.0, 1.2, 0.0010, 0.14);
-        const logScaleEuroFilter = new OneEuroFilter(0.28, 7.5, 1.0, 0.0042, 0.24);
-        const camPosXEuro = new OneEuroFilter(1.15, 15.0, 1.2, 0.0016, 0.45);
-        const camPosYEuro = new OneEuroFilter(1.15, 15.0, 1.2, 0.0016, 0.45);
-        const camPosZEuro = new OneEuroFilter(0.65, 9.5, 1.0, 0.0032, 0.45);
-        const camQuatEuro = new QuatOneEuroFilter(0.85, 7.5, 1.2, 0.0014);
+        // Single-stage tuned One-Euro Filters (no cascaded double-filtering)
+        const uEuroFilter = new OneEuroFilter(0.25, 6.0, 1.0, 0.0, 0.10);
+        const vEuroFilter = new OneEuroFilter(0.25, 6.0, 1.0, 0.0, 0.10);
+        const logScaleEuroFilter = new OneEuroFilter(0.18, 3.5, 0.9, 0.0, 0.18);
+        const camQuatEuro = new QuatOneEuroFilter(0.35, 2.2, 1.0, 0.0075);
 
         // Scratch vectors to avoid per-frame GC allocations
         const tmpVecA = new THREE.Vector3();
@@ -2567,7 +2593,7 @@
             return detected;
         }
 
-        // Bilinear grayscale sampling on any pyramid level eliminates pixel quantization stairs
+        // Bilinear grayscale sampling with exact pixel-center pyramid alignment (eliminates level-switch snapping)
         function samplePyramidBilinear(levelIdx, fx, fy) {
             const lvl = pyramidLevels[levelIdx];
             const w = lvl.w;
@@ -2643,7 +2669,7 @@
             return tmpEuler.z;
         }
 
-        // Project 3D wall-plane axes through the current camera pose to warp the ZNCC template for roll & oblique perspective tilt
+        // Pure orientation-based 3D wall-plane affine basis (completely decoupled from cameraOffset.position to eliminate feedback oscillation)
         function computeTemplateAffineBasis(frameQuat) {
             const deltaRoll = getCameraRollAngle() - spawnCameraRoll;
             const fallback = {
@@ -2653,44 +2679,17 @@
                 ayy: Math.cos(-deltaRoll)
             };
 
-            if (!worldAnchor || !camera) return fallback;
+            if (!worldAnchor) return fallback;
 
-            // Project worldAnchor's local +X and -Y planar tangent vectors through the frame camera pose
-            const prevCamQuat = camera.quaternion.clone();
-            camera.quaternion.copy(frameQuat);
-            xrOrigin.updateMatrixWorld(true);
+            // Transform worldAnchor's local +X (right) and -Y (down) planar unit vectors into camera space
+            tmpAnchorInvQuat.copy(frameQuat).invert();
+            tmpVecA.set(1, 0, 0).applyQuaternion(worldAnchor.quaternion).applyQuaternion(tmpAnchorInvQuat);
+            tmpVecB.set(0, -1, 0).applyQuaternion(worldAnchor.quaternion).applyQuaternion(tmpAnchorInvQuat);
 
-            const step = 0.25;
-            tmpVecA.set(0, 0, 0);
-            worldAnchor.localToWorld(tmpVecA);
-            tmpVecB.set(step, 0, 0);
-            worldAnchor.localToWorld(tmpVecB);
-            tmpVecC.set(0, -step, 0);
-            worldAnchor.localToWorld(tmpVecC);
-
-            tmpVecA.project(camera);
-            tmpVecB.project(camera);
-            tmpVecC.project(camera);
-
-            camera.quaternion.copy(prevCamQuat);
-            xrOrigin.updateMatrixWorld(true);
-
-            if (
-                tmpVecA.z <= -1 || tmpVecA.z >= 1 ||
-                tmpVecB.z <= -1 || tmpVecB.z >= 1 ||
-                tmpVecC.z <= -1 || tmpVecC.z >= 1
-            ) {
-                return fallback;
-            }
-
-            const uv0 = screenNDCToVideoUV(tmpVecA.x, tmpVecA.y);
-            const uvX = screenNDCToVideoUV(tmpVecB.x, tmpVecB.y);
-            const uvY = screenNDCToVideoUV(tmpVecC.x, tmpVecC.y);
-
-            const vx = (uvX.u - uv0.u) * TRACK_W;
-            const vy = (uvX.v - uv0.v) * TRACK_H;
-            const ux = (uvY.u - uv0.u) * TRACK_W;
-            const uy = (uvY.v - uv0.v) * TRACK_H;
+            const vx = tmpVecA.x;
+            const vy = -tmpVecA.y;
+            const ux = tmpVecB.x;
+            const uy = -tmpVecB.y;
 
             const lenV = Math.hypot(vx, vy);
             const lenU = Math.hypot(ux, uy);
@@ -2698,11 +2697,11 @@
             const det = Math.abs(vx * uy - vy * ux);
 
             // Guard against extreme grazing angles (> ~72 deg off-normal)
-            if (maxLen < 2.0 || det < maxLen * maxLen * 0.22) {
+            if (maxLen < 0.25 || det < maxLen * maxLen * 0.24) {
                 return fallback;
             }
 
-            // Normalize by the un-foreshortened longest axis so ZNCC scale measures true optical depth even at oblique angles
+            // Normalize by longest un-foreshortened axis so ZNCC scale reflects pure optical depth
             return {
                 axx: vx / maxLen,
                 axy: vy / maxLen,
@@ -2711,21 +2710,30 @@
             };
         }
 
-        // Select optimal pyramid level based on effective template radius to prevent aliasing close up & maximize sharpness far away
+        // Hysteresis pyramid-level selector prevents frame-to-frame oscillation near scale boundaries
         function selectPyramidLevelForScale(scale) {
             const effR = activeTemplateHalf * scale;
-            if (effR >= 46) return 2;
-            if (effR >= 24) return 1;
-            return 0;
+            if (currentPyramidLevel === 0) {
+                if (effR >= 52) currentPyramidLevel = 2;
+                else if (effR >= 28) currentPyramidLevel = 1;
+            } else if (currentPyramidLevel === 1) {
+                if (effR >= 52) currentPyramidLevel = 2;
+                else if (effR <= 20) currentPyramidLevel = 0;
+            } else {
+                if (effR <= 20) currentPyramidLevel = 0;
+                else if (effR <= 38) currentPyramidLevel = 1;
+            }
+            return currentPyramidLevel;
         }
 
-        // Perspective-warped, pyramid-aware, partial-occlusion-tolerant exact ZNCC evaluator
+        // Perspective-warped, pyramid-center-aligned, partial-occlusion-tolerant exact ZNCC evaluator
         function evaluateZNCC(cx, cy, basis, scale, levelIdx) {
             const n = templateSamples.length;
             const div = pyramidLevels[levelIdx].div;
             const invDiv = 1.0 / div;
-            const lcx = cx * invDiv;
-            const lcy = cy * invDiv;
+            // Exact center alignment: Level-L pixel center maps to (L0 + 0.5) / div - 0.5
+            const lcx = (cx + 0.5) * invDiv - 0.5;
+            const lcy = (cy + 0.5) * invDiv - 0.5;
             const sDiv = scale * invDiv;
 
             const m00 = basis.axx * sDiv;
@@ -2900,32 +2908,51 @@
 
             if (fineScore < 0.50) return null;
 
-            // 3. Parabolic sub-pixel peak fitting on continuous bilinear correlation surface
-            const sL = evaluateZNCC(fineX - fineStep, fineY, basis, seedScale, fineLevel);
-            const sR = evaluateZNCC(fineX + fineStep, fineY, basis, seedScale, fineLevel);
-            const sU = evaluateZNCC(fineX, fineY - fineStep, basis, seedScale, fineLevel);
-            const sD = evaluateZNCC(fineX, fineY + fineStep, basis, seedScale, fineLevel);
+            // 3. Half-pixel continuous refinement + parabolic sub-pixel peak fitting
+            const halfStep = fineStep * 0.5;
+            let subPeakX = fineX;
+            let subPeakY = fineY;
+            let subPeakScore = fineScore;
+            for (let dy = -1; dy <= 1; dy++) {
+                for (let dx = -1; dx <= 1; dx++) {
+                    if (dx === 0 && dy === 0) continue;
+                    const cx = fineX + dx * halfStep;
+                    const cy = fineY + dy * halfStep;
+                    const sc = evaluateZNCC(cx, cy, basis, seedScale, fineLevel);
+                    if (sc > subPeakScore) {
+                        subPeakScore = sc;
+                        subPeakX = cx;
+                        subPeakY = cy;
+                    }
+                }
+            }
 
-            const denomX = 2 * (sL - 2 * fineScore + sR);
-            const denomY = 2 * (sU - 2 * fineScore + sD);
-            const subX = (Math.abs(denomX) > 1e-4) ? Math.max(-0.5, Math.min(0.5, (sL - sR) / denomX)) * fineStep : 0;
-            const subY = (Math.abs(denomY) > 1e-4) ? Math.max(-0.5, Math.min(0.5, (sU - sD) / denomY)) * fineStep : 0;
-            const peakX = fineX + subX;
-            const peakY = fineY + subY;
+            const sL = evaluateZNCC(subPeakX - halfStep, subPeakY, basis, seedScale, fineLevel);
+            const sR = evaluateZNCC(subPeakX + halfStep, subPeakY, basis, seedScale, fineLevel);
+            const sU = evaluateZNCC(subPeakX, subPeakY - halfStep, basis, seedScale, fineLevel);
+            const sD = evaluateZNCC(subPeakX, subPeakY + halfStep, basis, seedScale, fineLevel);
 
-            // 4. Multi-step proximity scale refinement with continuous parabolic sub-scale interpolation
-            const scaleFactors = [0.92, 0.965, 1.0, 1.035, 1.08];
+            const denomX = 2 * (sL - 2 * subPeakScore + sR);
+            const denomY = 2 * (sU - 2 * subPeakScore + sD);
+            const subX = (denomX < -1e-4) ? Math.max(-0.5, Math.min(0.5, (sL - sR) / denomX)) * halfStep : 0;
+            const subY = (denomY < -1e-4) ? Math.max(-0.5, Math.min(0.5, (sU - sD) / denomY)) * halfStep : 0;
+            const peakX = subPeakX + subX;
+            const peakY = subPeakY + subY;
+
+            // 4. Stabilized proximity scale refinement (prevents random depth breathing when still)
+            const scaleFactors = isVisualLocked ? [0.955, 0.978, 1.0, 1.022, 1.045] : [0.92, 0.96, 1.0, 1.04, 1.08];
             const scaleScores = new Array(scaleFactors.length);
             let bestIdx = 2;
-            let bestScaleScore = fineScore;
-            scaleScores[2] = fineScore;
+            let bestScaleScore = subPeakScore;
+            scaleScores[2] = subPeakScore;
 
             for (let i = 0; i < scaleFactors.length; i++) {
                 if (i === 2) continue;
                 const candS = Math.max(MIN_TRACK_SCALE, Math.min(MAX_TRACK_SCALE, seedScale * scaleFactors[i]));
                 const sc = evaluateZNCC(peakX, peakY, basis, candS, fineLevel);
                 scaleScores[i] = sc;
-                if (sc > bestScaleScore + 0.008) {
+                // Require clear correlation gain over current scale to suppress depth pumping noise
+                if (sc > bestScaleScore + 0.014) {
                     bestScaleScore = sc;
                     bestIdx = i;
                 }
@@ -2937,8 +2964,8 @@
                 const scMid = scaleScores[bestIdx];
                 const scNext = scaleScores[bestIdx + 1];
                 const dS = 2 * (scPrev - 2 * scMid + scNext);
-                if (dS < -1e-4) {
-                    const offset = Math.max(-0.5, Math.min(0.5, (scPrev - scNext) / dS));
+                if (dS < -0.002) {
+                    const offset = Math.max(-0.45, Math.min(0.45, (scPrev - scNext) / dS));
                     const stepRatio = (scaleFactors[bestIdx + 1] - scaleFactors[bestIdx - 1]) * 0.5;
                     refinedFactor += offset * stepRatio;
                 }
@@ -2953,11 +2980,11 @@
             };
         }
 
-        // Exact pinhole XR Origin camera-offset solver with gyro latency compensation (0px corner & proximity error)
-        function solveXROriginTargetFromVisual(filteredU, filteredV, filteredScale, frameQuat, nowSec) {
+        // Exact pinhole XR Origin camera-offset solver (zero velocity-extrapolation feedback)
+        function solveXROriginTargetFromVisual(filteredU, filteredV, filteredScale, frameQuat) {
             const { ndcX, ndcY } = videoUVToScreenNDC(filteredU, filteredV);
 
-            // Exact pinhole direction vector with camera-local z = -1 (strict optical-Z scaling!)
+            // Exact pinhole direction vector with camera-local z = -1 (strict optical-Z scaling)
             const tanHalfFov = Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5));
             tmpVecA.set(
                 ndcX * tanHalfFov * camera.aspect,
@@ -2969,35 +2996,30 @@
             const clampedScale = Math.max(MIN_TRACK_SCALE, Math.min(MAX_TRACK_SCALE, filteredScale));
             const desiredOpticalZ = Math.max(0.45, Math.min(10.5, ANCHOR_DEPTH / clampedScale));
 
-            prevTargetCameraOffsetPos.copy(targetCameraOffsetPos);
             targetCameraOffsetPos.copy(worldAnchor.position).addScaledVector(tmpVecA, -desiredOpticalZ);
-
-            // Estimate damped translational velocity to bridge 30Hz video ticks smoothly onto 60Hz/120Hz display frames
-            if (hasCameraOffsetTarget && lastVisualSolveTime > 0) {
-                const dtVis = Math.max(1 / 90, Math.min(0.12, nowSec - lastVisualSolveTime));
-                tmpVecB.subVectors(targetCameraOffsetPos, prevTargetCameraOffsetPos).divideScalar(dtVis);
-                if (tmpVecB.length() < 4.0) {
-                    cameraOffsetVel.lerp(tmpVecB, 0.35);
-                } else {
-                    cameraOffsetVel.multiplyScalar(0.5);
-                }
-            } else {
-                cameraOffsetVel.set(0, 0, 0);
-            }
-            lastVisualSolveTime = nowSec;
             hasCameraOffsetTarget = true;
         }
 
-        function updateXROriginTracking(nowSec) {
+        function updateXROriginTracking(nowSec, dt) {
             if (!isEnvironmentSpawned) return;
 
             const hasNewFrame = grabGrayscaleVideoFrame();
             if (hasNewFrame && templateCaptured) {
-                // Sample camera orientation at the exact video frame capture timestamp (eliminates pan rubber-banding)
-                const frameQuat = sampleGyroQuaternionAt(nowSec - VIDEO_LATENCY_SEC, tmpFrameQuat);
+                const dtVis = lastVisualFrameSec > 0
+                    ? Math.min(0.12, Math.max(1 / 90, nowSec - lastVisualFrameSec))
+                    : 1 / 30;
+                lastVisualFrameSec = nowSec;
+
+                // Adaptive gyro-latency compensation: 0ms when still (no uncorrelated noise), up to 38ms during fast pans
+                const gyroSpeed = camQuatEuro.getAngularSpeed();
+                const latencyBlend = THREE.MathUtils.clamp((gyroSpeed - 0.05) / 0.14, 0, 1);
+                const frameQuat = latencyBlend > 0.01
+                    ? sampleGyroQuaternionAt(nowSec - VIDEO_LATENCY_SEC * latencyBlend, tmpFrameQuat)
+                    : tmpFrameQuat.copy(camera.quaternion);
+
                 const basis = computeTemplateAffineBasis(frameQuat);
 
-                // Predict marker screen position using the video-frame-synchronized camera pose
+                // Predict marker screen position using the synchronized camera pose
                 const prevCamQuat = camera.quaternion.clone();
                 camera.quaternion.copy(frameQuat);
                 xrOrigin.updateMatrixWorld(true);
@@ -3024,59 +3046,103 @@
                     } else {
                         const wasLocked = isVisualLocked;
                         pendingOutlierCount = 0;
-
-                        // Confidence-weighted blending attenuates low-contrast frames before One-Euro filtering
-                        const confWeight = !wasLocked ? 1.0 : (match.score >= 0.70 ? 1.0 : 0.48);
-                        const targetU = wasLocked ? lastTrackedU + (match.u - lastTrackedU) * confWeight : match.u;
-                        const targetV = wasLocked ? lastTrackedV + (match.v - lastTrackedV) * confWeight : match.v;
-                        const targetScale = wasLocked ? lastTrackedScale + (match.scale - lastTrackedScale) * confWeight : match.scale;
-
                         isVisualLocked = true;
                         missedVisualFrames = 0;
-                        lastTrackedU = targetU;
-                        lastTrackedV = targetV;
-                        lastTrackedScale = targetScale;
 
-                        // Warm-start filters on fresh re-acquisition to avoid overshoot swings
-                        let fU, fV, fS;
-                        if (!wasLocked) {
-                            uEuroFilter.reset(targetU);
-                            vEuroFilter.reset(targetV);
-                            logScaleEuroFilter.reset(Math.log(targetScale));
-                            fU = uEuroFilter.filter(targetU, nowSec);
-                            fV = vEuroFilter.filter(targetV, nowSec);
-                            fS = Math.exp(logScaleEuroFilter.filter(Math.log(targetScale), nowSec));
-                        } else {
-                            fU = uEuroFilter.filter(targetU, nowSec);
-                            fV = vEuroFilter.filter(targetV, nowSec);
-                            // Filter log(scale) so zooming in and zooming out have symmetric velocity response
-                            fS = Math.exp(logScaleEuroFilter.filter(Math.log(targetScale), nowSec));
+                        const matchLogS = Math.log(match.scale);
+                        const errPx = Math.hypot((match.u - lockedU) * TRACK_W, (match.v - lockedV) * TRACK_H);
+                        const errLogS = Math.abs(matchLogS - lockedLogScale);
+                        const gyroStill = !hasDeviceOrientation || camQuatEuro.isSettled;
+
+                        // Schmitt-trigger stationary pose lock: keeps occluder box 100% motionless when camera is still
+                        if (wasLocked && isTrackerSettled) {
+                            if (errPx < 2.3 && errLogS < 0.034 && gyroStill) {
+                                // Still inside noise envelope — hold current XR Origin pose completely frozen
+                                lastTrackedU = lockedU;
+                                lastTrackedV = lockedV;
+                                lastTrackedScale = Math.exp(lockedLogScale);
+                            } else {
+                                // Real movement detected — unlock cleanly from frozen anchor
+                                isTrackerSettled = false;
+                                trackerSettleTimer = 0;
+                                uEuroFilter.reset(lockedU);
+                                vEuroFilter.reset(lockedV);
+                                logScaleEuroFilter.reset(lockedLogScale);
+                                // Advance timestamp cleanly on unlock
+                                uEuroFilter.filter(lockedU, nowSec - dtVis);
+                                vEuroFilter.filter(lockedV, nowSec - dtVis);
+                                logScaleEuroFilter.filter(lockedLogScale, nowSec - dtVis);
+                            }
                         }
 
-                        solveXROriginTargetFromVisual(fU, fV, fS, frameQuat, nowSec);
+                        if (!wasLocked || !isTrackerSettled) {
+                            const confWeight = !wasLocked ? 1.0 : (match.score >= 0.70 ? 1.0 : 0.42);
+                            const targetU = wasLocked ? lastTrackedU + (match.u - lastTrackedU) * confWeight : match.u;
+                            const targetV = wasLocked ? lastTrackedV + (match.v - lastTrackedV) * confWeight : match.v;
+                            const targetScale = wasLocked ? lastTrackedScale + (match.scale - lastTrackedScale) * confWeight : match.scale;
+
+                            lastTrackedU = targetU;
+                            lastTrackedV = targetV;
+                            lastTrackedScale = targetScale;
+
+                            let fU, fV, fLogS;
+                            if (!wasLocked) {
+                                isTrackerSettled = false;
+                                trackerSettleTimer = 0;
+                                uEuroFilter.reset(targetU);
+                                vEuroFilter.reset(targetV);
+                                logScaleEuroFilter.reset(Math.log(targetScale));
+                                fU = uEuroFilter.filter(targetU, nowSec);
+                                fV = vEuroFilter.filter(targetV, nowSec);
+                                fLogS = logScaleEuroFilter.filter(Math.log(targetScale), nowSec);
+                            } else {
+                                fU = uEuroFilter.filter(targetU, nowSec);
+                                fV = vEuroFilter.filter(targetV, nowSec);
+                                fLogS = logScaleEuroFilter.filter(Math.log(targetScale), nowSec);
+                            }
+
+                            solveXROriginTargetFromVisual(fU, fV, Math.exp(fLogS), frameQuat);
+
+                            // Re-enter frozen stationary lock once motion settles
+                            const uvSpeedPx = Math.hypot(
+                                uEuroFilter.getSpeed() * TRACK_W,
+                                vEuroFilter.getSpeed() * TRACK_H
+                            );
+                            const scaleSpeed = Math.abs(logScaleEuroFilter.getSpeed());
+                            if (uvSpeedPx < 4.5 && scaleSpeed < 0.06 && gyroStill) {
+                                trackerSettleTimer += dtVis;
+                                if (trackerSettleTimer >= 0.16) {
+                                    isTrackerSettled = true;
+                                    trackerSettleTimer = 0;
+                                    lockedU = fU;
+                                    lockedV = fV;
+                                    lockedLogScale = fLogS;
+                                }
+                            } else {
+                                trackerSettleTimer = 0;
+                            }
+                        }
                     }
                 } else {
                     pendingOutlierCount = 0;
                     missedVisualFrames++;
-                    cameraOffsetVel.multiplyScalar(0.65);
-                    if (missedVisualFrames > 5) {
+                    if (missedVisualFrames > 6) {
                         isVisualLocked = false;
+                        isTrackerSettled = false;
                     }
                 }
             }
 
-            // Smoothly converge XR Origin cameraOffset.position every display frame with gentle bounded inter-frame velocity prediction
+            // Smooth, critically-damped 60Hz/120Hz convergence to targetCameraOffsetPos (no velocity overshoot)
             if (hasCameraOffsetTarget && isVisualLocked) {
-                const ageSinceSolve = Math.max(0, Math.min(0.032, nowSec - lastVisualSolveTime));
-                const predX = targetCameraOffsetPos.x + cameraOffsetVel.x * ageSinceSolve * 0.45;
-                const predY = targetCameraOffsetPos.y + cameraOffsetVel.y * ageSinceSolve * 0.45;
-                const predZ = targetCameraOffsetPos.z + cameraOffsetVel.z * ageSinceSolve * 0.35;
-
-                cameraOffset.position.set(
-                    camPosXEuro.filter(predX, nowSec),
-                    camPosYEuro.filter(predY, nowSec),
-                    camPosZEuro.filter(predZ, nowSec)
-                );
+                const distToTarget = cameraOffset.position.distanceTo(targetCameraOffsetPos);
+                if (isTrackerSettled && distToTarget < 0.0012) {
+                    cameraOffset.position.copy(targetCameraOffsetPos);
+                } else if (distToTarget > 1e-5) {
+                    const dampK = isTrackerSettled ? 10.0 : 16.0;
+                    const blend = 1.0 - Math.exp(-dampK * dt);
+                    cameraOffset.position.lerp(targetCameraOffsetPos, blend);
+                }
                 xrOrigin.updateMatrixWorld(true);
             }
         }
@@ -3188,19 +3254,20 @@
             lastTrackedU = 0.5;
             lastTrackedV = 0.5;
             lastTrackedScale = 1.0;
+            lockedU = 0.5;
+            lockedV = 0.5;
+            lockedLogScale = 0.0;
+            isTrackerSettled = true;
+            trackerSettleTimer = 0;
+            currentPyramidLevel = 0;
+            lastVisualFrameSec = 0;
             uEuroFilter.reset(0.5);
             vEuroFilter.reset(0.5);
             logScaleEuroFilter.reset(0.0);
-            camPosXEuro.reset(0);
-            camPosYEuro.reset(0);
-            camPosZEuro.reset(0);
             camQuatEuro.reset(camera.quaternion);
             gyroHistory.length = 0;
             recordGyroOrientation(performance.now() * 0.001, camera.quaternion);
             targetCameraOffsetPos.set(0, 0, 0);
-            prevTargetCameraOffsetPos.set(0, 0, 0);
-            cameraOffsetVel.set(0, 0, 0);
-            lastVisualSolveTime = 0;
             hasCameraOffsetTarget = false;
             pendingOutlierCount = 0;
             reacquireScaleIndex = 0;
@@ -3776,7 +3843,7 @@
 
             // 3. Real-Time ZNCC + One-Euro XR Origin Ray Lock
             if (isEnvironmentSpawned) {
-                updateXROriginTracking(nowSec);
+                updateXROriginTracking(nowSec, dt);
             }
 
             // 4. Vertical Slingshot Power Meter Oscillation While Holding
